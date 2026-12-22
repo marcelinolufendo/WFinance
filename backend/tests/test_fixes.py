@@ -76,3 +76,25 @@ def test_websocket_requires_token():
             pass
     with client.websocket_connect("/ws/global", subprotocols=["bearer", create_token("t")]) as ws:
         assert ws.accepted_subprotocol == "bearer"
+
+
+async def test_delivering_from_deliveries_page_asks_for_confirmation(client, sample_conversation, db_session):
+    from app.models import Product
+
+    db_session.add(Product(name="Bolo", deposit_percent=30))
+    order = Order(
+        contact_id=sample_conversation.contact_id, total_amount=1000, payment_status="partial",
+        items=[{"name": "Bolo", "quantity": 1, "unit_price": 1000}],
+    )
+    order.delivery = Delivery()
+    db_session.add(order)
+    await db_session.commit()
+
+    send = AsyncMock()
+    with patch("app.services.whatsapp.send_text", new=send):
+        for _ in range(2):  # guardar outra vez não repete a mensagem
+            resp = await client.put(f"/deliveries/{order.delivery.id}", json={"status": "delivered"})
+            assert resp.status_code == 200
+    send.assert_called_once()
+    message = send.call_args.args[1]
+    assert "Valor a pagar: *700 AOA*" in message and "Recebi" in message

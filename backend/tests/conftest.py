@@ -81,3 +81,14 @@ async def sample_conversation(db_session):
 
 def make_signature(body: bytes, secret: str = "test-secret") -> str:
     return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def no_real_whatsapp(monkeypatch):
+    """Nenhum teste pode chamar a API do WhatsApp."""
+    from app.services import whatsapp
+
+    async def fake_post(payload):
+        return {"messages": [{"id": "wamid.teste"}]}
+
+    monkeypatch.setattr(whatsapp, "_post_message", fake_post)

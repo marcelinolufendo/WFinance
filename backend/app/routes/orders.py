@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Optional, List
 
 from app.database import get_db
+from app.services.order_messages import delivered_message
 from app.models.orders import Order, Delivery, OrderStatus, PaymentMethod, PaymentStatus, DeliveryStatus, ReturnStatus
 
 router = APIRouter(tags=["orders"])
@@ -156,16 +157,7 @@ async def update_order_status(order_id: int, status: OrderStatus, db: AsyncSessi
         import asyncio
         from app.services.whatsapp import send_text
         if status == OrderStatus.delivered:
-            total = float(o.total_amount) if o.total_amount else 0
-            paid_partial = o.payment_status == PaymentStatus.partial
-            remaining = total / 2 if paid_partial else total
-            paid_label = f" (já pagou {total/2:,.0f} AOA)" if paid_partial else ""
-            msg = (
-                f"🎉 A tua encomenda *#{o.id}* foi entregue!{paid_label}\n\n"
-                f"Valor a pagar: *{remaining:,.0f} AOA*\n\n"
-                f"Por favor confirma o recebimento respondendo *'Recebi'*. Obrigado! 🙏"
-            )
-            asyncio.create_task(send_text(o.contact.phone, msg))
+            asyncio.create_task(send_text(o.contact.phone, await delivered_message(db, o)))
         elif status.value in _STATUS_MSGS:
             msg = _STATUS_MSGS[status.value].replace("{id}", str(o.id))
             asyncio.create_task(send_text(o.contact.phone, msg))
@@ -245,12 +237,19 @@ async def update_delivery(delivery_id: int, body: DeliveryIn, db: AsyncSession =
     )
     if not d:
         raise HTTPException(404, "Entrega não encontrada")
+    just_delivered = body.status == DeliveryStatus.delivered and d.status != DeliveryStatus.delivered
     for k, v in body.model_dump().items():
         setattr(d, k, v)
-    if body.status == DeliveryStatus.delivered:
+    if just_delivered:
         d.delivered_at = datetime.utcnow()
         d.order.status = OrderStatus.delivered
     await db.commit()
+
+    if just_delivered and d.order.contact and d.order.contact.phone:
+        import asyncio
+        from app.services.whatsapp import send_text
+        asyncio.create_task(send_text(d.order.contact.phone, await delivered_message(db, d.order)))
+
     await db.refresh(d)
     return _delivery_dict(d)
 
