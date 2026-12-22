@@ -1,11 +1,16 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.config import settings
 from app.database import engine, Base
 from app.routes import webhook, messages, ws, media, suggest, catalog, orders, customers, dashboard, knowledge
+from app.services.evolution import EvolutionError
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -71,7 +76,7 @@ app.add_middleware(
 # (os WebSockets fazem a sua própria verificação em routes/ws.py)
 # ---------------------------------------------------------------------------
 
-_PUBLIC_PATHS = {"/webhook", "/health", "/auth/login", "/auth/change-password"}
+_PUBLIC_PATHS = {"/webhook", "/webhook/evolution", "/health", "/auth/login", "/auth/change-password"}
 
 
 @app.middleware("http")
@@ -117,6 +122,17 @@ app.include_router(quick_replies.router)
 app.include_router(export.router)
 app.include_router(tags.router)
 app.include_router(reports.router)
+
+
+@app.exception_handler(EvolutionError)
+async def evolution_error(request: Request, exc: EvolutionError):
+    logger.error("%s", exc)
+    return JSONResponse({"detail": "Não foi possível falar com o WhatsApp. Confirme que o telemóvel está ligado."}, status_code=502)
+
+
+@app.get("/whatsapp/info")
+async def whatsapp_info():
+    return {"provider": settings.whatsapp_provider}
 
 
 @app.get("/health")

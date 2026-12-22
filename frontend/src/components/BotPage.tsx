@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fetchBotConfig, saveBotConfig, fetchKnowledge, createKnowledge, updateKnowledge, deleteKnowledge } from "../api";
+import { fetchBotConfig, fetchWhatsAppProvider, saveBotConfig, fetchKnowledge, createKnowledge, updateKnowledge, deleteKnowledge } from "../api";
 import type { BotConfig, KnowledgeEntry } from "../types";
 import { Badge, Button, Chips, Field, Loading, PageHeader, Seg, useLoad, useUi } from "../ui";
 import { CrudPage } from "./CrudPage";
@@ -71,6 +71,7 @@ function Config({ tabs }: { tabs: React.ReactNode }) {
     setSaved(c);
     return c;
   });
+  const { data: provider } = useLoad(fetchWhatsAppProvider);
   const set = (patch: Partial<BotConfig>) => setForm((f) => f && { ...f, ...patch });
 
   async function save() {
@@ -92,6 +93,7 @@ function Config({ tabs }: { tabs: React.ReactNode }) {
     <section className="page" aria-label="Assistente">
       <PageHeader title="Assistente" sub={saved ? (saved.enabled ? "Ligado: responde nas conversas entregues ao assistente" : "Desligado: só a equipa responde") : undefined} />
       {tabs}
+      {provider === "evolution" && <p className="muted">WhatsApp ligado através da Evolution API (ligação não oficial).</p>}
       {!data || !form ? <Loading error={error} retry={reload} /> : (
         <div className="card narrow">
           <Switch label="Assistente ligado" sub="Responde automaticamente nas conversas que lhe estão entregues" on={form.enabled} onToggle={() => set({ enabled: !form.enabled })} />

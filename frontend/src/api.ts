@@ -526,3 +526,9 @@ export async function changeOrderStatus(id: number, status: Order["status"]): Pr
   const r = await apiFetch(`${BASE}/orders/${id}/status?status=${status}`, { method: "PATCH" });
   if (!r.ok) throw new Error("Erro ao mudar o estado da encomenda");
 }
+
+export async function fetchWhatsAppProvider(): Promise<"cloud" | "evolution"> {
+  const r = await apiFetch(`${BASE}/whatsapp/info`);
+  if (!r.ok) throw new Error("Erro ao ler a ligação do WhatsApp");
+  return (await r.json()).provider;
+}
