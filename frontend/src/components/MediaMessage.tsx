@@ -7,6 +7,8 @@ interface Props {
   content: string | null;
 }
 
+const NAMES = { audio: "o áudio", image: "a imagem", video: "o vídeo", document: "o documento" };
+
 export function MediaMessage({ type, mediaPath, content }: Props) {
   const [src, setSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -30,54 +32,34 @@ export function MediaMessage({ type, mediaPath, content }: Props) {
     };
   }, [mediaPath]);
 
-  if (failed) {
-    return <span className="italic opacity-60">Não foi possível carregar o ficheiro</span>;
-  }
-
-  if (!src) {
-    return <span className="italic opacity-60">A transferir {type}…</span>;
-  }
+  if (failed) return <em>Não foi possível carregar o ficheiro</em>;
+  if (!src) return <em>A transferir {NAMES[type]}…</em>;
 
   if (type === "audio") {
     const hasTranscription = content && !content.trim().match(/^\d+$/);
     return (
-      <div className="flex flex-col gap-1">
-        <audio controls className="max-w-[220px]" preload="metadata">
+      <div className="menu">
+        <audio controls style={{ maxWidth: 240 }} preload="metadata">
           <source src={src} />
           Áudio não suportado neste browser.
         </audio>
-        {hasTranscription && (
-          <p className="text-xs italic text-gray-600 max-w-[220px] leading-relaxed">{content}</p>
-        )}
+        {hasTranscription && <em style={{ fontSize: 12 }}>{content}</em>}
       </div>
     );
   }
-
   if (type === "image") {
     return (
       <a href={src} target="_blank" rel="noreferrer">
-        <img
-          src={src}
-          alt="imagem"
-          className="max-w-[220px] max-h-48 rounded-lg object-cover"
-          loading="lazy"
-        />
+        <img src={src} alt="Imagem recebida" className="media" loading="lazy" />
       </a>
     );
   }
-
   if (type === "video") {
     return (
-      <video controls className="max-w-[220px] max-h-48 rounded-lg" preload="metadata">
+      <video controls className="media" preload="metadata">
         <source src={src} />
       </video>
     );
   }
-
-  // document
-  return (
-    <a href={src} target="_blank" rel="noreferrer" className="underline text-blue-600 text-sm">
-      {content ?? "Documento"}
-    </a>
-  );
+  return <a href={src} target="_blank" rel="noreferrer">{content ?? "Documento"}</a>;
 }
