@@ -520,3 +520,9 @@ export function openGlobalWebSocket(onEvent: (evt: GlobalWsEvent) => void): WebS
   };
   return ws;
 }
+
+// Muda o estado e avisa o cliente por WhatsApp (ao contrário de updateOrder)
+export async function changeOrderStatus(id: number, status: Order["status"]): Promise<void> {
+  const r = await apiFetch(`${BASE}/orders/${id}/status?status=${status}`, { method: "PATCH" });
+  if (!r.ok) throw new Error("Erro ao mudar o estado da encomenda");
+}

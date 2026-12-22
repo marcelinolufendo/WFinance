@@ -1,252 +1,118 @@
-import { useEffect, useState } from "react";
-import type { Order, OrderPayload, Customer, Product, Service } from "../types";
-import { fetchOrders, createOrder, updateOrder, deleteOrder, fetchCustomers, fetchProducts, fetchServices, updateOrderReturn, exportInvoicePdf, sendInvoiceWhatsApp } from "../api";
+import { useState } from "react";
+import { changeOrderStatus, exportInvoicePdf, fetchOrders, sendInvoiceWhatsApp, updateOrderReturn } from "../api";
+import type { Order } from "../types";
+import { Badge, Button, Chips, Field, Loading, Modal, PageHeader, useLoad, useUi } from "../ui";
+import type { Tone } from "../ui";
+import { day, money } from "../format";
+import { Item } from "./ListPage";
+import { ORDER_STATUS, OrderForm } from "./OrderForm";
+import { DeliveryForm } from "./DeliveryForm";
 
-const STATUS_LABELS: Record<string, string> = {
-  draft: "Rascunho", confirmed: "Confirmada", awaiting_deposit: "Aguarda depósito",
-  preparing: "Em preparação", delivering: "Em entrega", delivered: "Entregue",
-  completed: "Concluída", cancelled: "Cancelada",
-};
-const STATUS_COLORS: Record<string, string> = {
-  draft: "bg-gray-100 text-gray-600", confirmed: "bg-blue-100 text-blue-700",
-  awaiting_deposit: "bg-purple-100 text-purple-700",
-  preparing: "bg-yellow-100 text-yellow-700", delivering: "bg-orange-100 text-orange-700",
-  delivered: "bg-teal-100 text-teal-700", completed: "bg-green-100 text-green-700",
-  cancelled: "bg-red-100 text-red-600",
-};
-const STATUSES = ["draft", "confirmed", "awaiting_deposit", "preparing", "delivering", "delivered", "completed", "cancelled"];
-
-type ItemForm = { name: string; quantity: number; unit_price: number; product_id: number | null };
-
-const EMPTY_ITEM: ItemForm = { name: "", quantity: 1, unit_price: 0, product_id: null };
+type Filter = "open" | "done" | "all";
+const DONE = ["delivered", "completed"];
+const TONES: Partial<Record<Order["status"], Tone>> = { draft: "peach", awaiting_deposit: "peach", delivered: "success", completed: "success", cancelled: "danger" };
+const RETURN: Record<Order["return_status"], string> = { none: "Sem devolução", requested: "Pedida", approved: "Aprovada", refunded: "Reembolsada", rejected: "Rejeitada" };
 
 export function OrdersPage() {
-  const [orders, setOrders] = useState<Order[]>([]);
-  const [customers, setCustomers] = useState<Customer[]>([]);
-  const [products, setProducts] = useState<Product[]>([]);
-  const [services, setServices] = useState<Service[]>([]);
-  const [modal, setModal] = useState<{ open: boolean; editing: Order | null }>({ open: false, editing: null });
-  const [form, setForm] = useState({ contact_id: 0, status: "draft", payment_method: "pending", payment_status: "unpaid", notes: "", items: [{ ...EMPTY_ITEM }] as ItemForm[] });
-  const [loading, setLoading] = useState(false);
+  const { notify, fail, confirm } = useUi();
+  const { data, error, reload } = useLoad(fetchOrders);
+  const [filter, setFilter] = useState<Filter>("open");
+  const [query, setQuery] = useState("");
+  const [form, setForm] = useState<{ order?: Order } | null>(null);
+  const [invoice, setInvoice] = useState<Order | null>(null);
+  const [returning, setReturning] = useState<Order | null>(null);
+  const [returnStatus, setReturnStatus] = useState<Order["return_status"]>("requested");
+  const [returnNotes, setReturnNotes] = useState("");
+  const [deliveryFor, setDeliveryFor] = useState<Order | null>(null);
 
-  useEffect(() => {
-    load();
-    fetchCustomers().then(setCustomers).catch(console.error);
-    fetchProducts().then(setProducts).catch(console.error);
-    fetchServices().then(setServices).catch(console.error);
-  }, []);
+  if (!data) return <section className="page"><Loading error={error} retry={reload} /></section>;
 
-  async function load() { setOrders(await fetchOrders()); }
+  const q = query.trim().toLowerCase();
+  const shown = data.filter((o) => {
+    if (filter === "done" && !DONE.includes(o.status)) return false;
+    if (filter === "open" && (DONE.includes(o.status) || o.status === "cancelled")) return false;
+    return !q || `#${o.id} ${o.contact?.name ?? ""} ${o.contact?.phone ?? ""}`.toLowerCase().includes(q);
+  });
+  const openCount = data.filter((o) => !DONE.includes(o.status) && o.status !== "cancelled").length;
 
-  function openCreate() {
-    setForm({ contact_id: 0, status: "draft", payment_method: "pending", payment_status: "unpaid", notes: "", items: [{ ...EMPTY_ITEM }] });
-    setModal({ open: true, editing: null });
-  }
-
-  function openEdit(o: Order) {
-    setForm({
-      contact_id: o.contact?.id ?? 0,
-      status: o.status,
-      payment_method: o.payment_method,
-      payment_status: o.payment_status,
-      notes: o.notes ?? "",
-      items: o.items.length ? o.items.map(i => ({ name: i.name, quantity: i.quantity, unit_price: i.unit_price, product_id: i.product_id ?? null })) : [{ ...EMPTY_ITEM }],
-    });
-    setModal({ open: true, editing: o });
-  }
-
-  function calcTotal() { return form.items.reduce((s, i) => s + i.quantity * i.unit_price, 0); }
-
-  function setItem(idx: number, field: keyof ItemForm, value: string | number | null) {
-    const items = form.items.map((it, i) => i === idx ? { ...it, [field]: value } : it);
-    setForm({ ...form, items });
-  }
-
-  function addItem() { setForm({ ...form, items: [...form.items, { ...EMPTY_ITEM }] }); }
-  function removeItem(idx: number) { setForm({ ...form, items: form.items.filter((_, i) => i !== idx) }); }
-
-  function pickProduct(idx: number, productId: string) {
-    const pid = parseInt(productId);
-    const p = products.find(p => p.id === pid);
-    const s = services.find(s => s.id === pid - 10000);
-    const item = p
-      ? { name: p.name, quantity: 1, unit_price: p.price ?? 0, product_id: p.id }
-      : s ? { name: s.name, quantity: 1, unit_price: s.price ?? 0, product_id: null }
-      : form.items[idx];
-    const items = form.items.map((it, i) => i === idx ? item : it);
-    setForm({ ...form, items });
-  }
-
-  async function save() {
-    setLoading(true);
+  async function confirmOrder(o: Order) {
+    if (!(await confirm({ title: `Confirmar a encomenda #${o.id}?`, text: "O cliente recebe uma mensagem a dizer que foi confirmada.", label: "Sim, confirmar" }))) return;
     try {
-      const payload: OrderPayload = { contact_id: form.contact_id, status: form.status as OrderPayload["status"], payment_method: form.payment_method as OrderPayload["payment_method"], payment_status: form.payment_status as OrderPayload["payment_status"], notes: form.notes || null, items: form.items, total_amount: calcTotal() || null };
-      if (modal.editing) await updateOrder(modal.editing.id, payload);
-      else await createOrder(payload);
-      setModal({ open: false, editing: null });
-      await load();
-    } finally { setLoading(false); }
+      await changeOrderStatus(o.id, "confirmed");
+      notify("Encomenda confirmada.");
+      await reload();
+      if (!o.delivery) setDeliveryFor({ ...o, status: "confirmed" });
+    } catch (e) {
+      fail(e);
+    }
   }
 
-  async function remove(id: number) {
-    if (!confirm("Eliminar encomenda?")) return;
-    await deleteOrder(id);
-    await load();
-  }
-
-  async function handleReturn(o: Order) {
-    const statuses = ["none", "requested", "approved", "refunded", "rejected"];
-    const labels = ["Sem devolução", "Pedido", "Aprovado", "Reembolsado", "Rejeitado"];
-    const current = statuses.indexOf(o.return_status ?? "none");
-    const choice = prompt(
-      `Estado atual: ${labels[current]}\nNovo estado (0-${statuses.length - 1}):\n${statuses.map((s, i) => `${i} - ${labels[i]}`).join("\n")}`
-    );
-    if (choice === null) return;
-    const idx = parseInt(choice);
-    if (isNaN(idx) || idx < 0 || idx >= statuses.length) return;
+  async function saveReturn() {
+    if (!returning) return;
     try {
-      await updateOrderReturn(o.id, statuses[idx]);
-      await load();
-    } catch (e: any) { alert(e.message); }
+      await updateOrderReturn(returning.id, returnStatus, returnNotes);
+      notify("Devolução registada.");
+      setReturning(null);
+      await reload();
+    } catch (e) {
+      fail(e);
+    }
   }
+
+  const act = (action: Promise<void>, ok?: string) => action.then(() => ok && notify(ok)).catch(fail);
 
   return (
-    <div className="p-6 flex-1 overflow-auto">
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="text-xl font-semibold">Encomendas</h1>
-        <button onClick={openCreate} className="bg-amber-500 text-white px-4 py-2 rounded hover:bg-amber-600 text-sm">+ Nova encomenda</button>
-      </div>
-
-      <div className="space-y-3">
-        {orders.length === 0 && <p className="text-center text-gray-400 py-8">Sem encomendas</p>}
-        {orders.map(o => (
-          <div key={o.id} className="border rounded-lg p-4 hover:shadow-sm transition-shadow">
-            <div className="flex items-start justify-between">
-              <div className="flex-1">
-                <div className="flex items-center gap-2 mb-1 flex-wrap">
-                  <span className="font-semibold text-sm">#{o.id}</span>
-                  <span className="font-medium">{o.contact?.name ?? o.contact?.phone ?? "—"}</span>
-                  <span className={`px-2 py-0.5 rounded text-xs font-semibold ${STATUS_COLORS[o.status]}`}>{STATUS_LABELS[o.status]}</span>
-                  {o.payment_status === "paid" && <span className="px-2 py-0.5 rounded text-xs font-semibold bg-green-100 text-green-700">Pago</span>}
-                  {o.payment_status === "unpaid" && <span className="px-2 py-0.5 rounded text-xs font-semibold bg-red-100 text-red-600">Por pagar</span>}
-                  {o.return_status && o.return_status !== "none" && (
-                    <span className="px-2 py-0.5 rounded text-xs font-semibold bg-orange-100 text-orange-700">
-                      ↩ {o.return_status === "requested" ? "Dev. pedida" : o.return_status === "approved" ? "Dev. aprovada" : o.return_status === "refunded" ? "Reembolsado" : "Dev. rejeitada"}
-                    </span>
-                  )}
-                </div>
-                <div className="text-sm text-gray-500 mb-1">
-                  {o.items.length} {o.items.length === 1 ? "artigo" : "artigos"}
-                  {o.total_amount != null && <> · <span className="font-semibold text-gray-700">{o.total_amount.toLocaleString("pt-AO")} AOA</span></>}
-                </div>
-                {o.items.slice(0, 3).map((item, i) => (
-                  <span key={i} className="text-xs text-gray-400 mr-2">{item.quantity}× {item.name}</span>
-                ))}
-                {o.delivery?.address && (
-                  <p className="text-xs text-gray-400 mt-1">📍 {o.delivery.address}{o.delivery.contact_name ? ` · ${o.delivery.contact_name}` : ""}{o.delivery.contact_phone ? ` (${o.delivery.contact_phone})` : ""}</p>
-                )}
-                {o.delivery?.scheduled_at && (
-                  <p className="text-xs text-blue-500 mt-0.5">🗓 {new Date(o.delivery.scheduled_at).toLocaleString("pt-AO")}</p>
-                )}
-                {o.notes && <p className="text-xs text-gray-400 mt-1 italic">{o.notes}</p>}
-                <p className="text-xs text-gray-300 mt-1">{new Date(o.created_at).toLocaleDateString("pt-AO")}</p>
-              </div>
-              <div className="flex gap-2 ml-4 flex-wrap justify-end">
-                <button onClick={() => exportInvoicePdf(o.id).catch(e => alert(e.message))} className="text-gray-500 hover:underline text-sm" title="Descarregar fatura PDF">📄 Fatura</button>
-                <button onClick={() => sendInvoiceWhatsApp(o.id).then(() => alert("Fatura enviada via WhatsApp!")).catch(e => alert(e.message))} className="text-green-600 hover:underline text-sm" title="Enviar fatura ao cliente via WhatsApp">📲 Enviar</button>
-                <button onClick={() => handleReturn(o)} className="text-orange-600 hover:underline text-sm">↩ Dev.</button>
-                <button onClick={() => openEdit(o)} className="text-blue-600 hover:underline text-sm">Editar</button>
-                <button onClick={() => remove(o.id)} className="text-red-500 hover:underline text-sm">Eliminar</button>
-              </div>
-            </div>
-          </div>
+    <section className="page" aria-label="Encomendas">
+      <PageHeader title="Encomendas" sub={`${openCount} em aberto`}>
+        <Button variant="primary" onClick={() => setForm({})}>Nova encomenda</Button>
+      </PageHeader>
+      <input className="search" style={{ maxWidth: 360 }} type="search" aria-label="Procurar encomenda" placeholder="Procurar" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <Chips value={filter} onChange={setFilter} options={[["open", "Em aberto"], ["done", "Entregues"], ["all", "Todas"]]} />
+      <div className="rows">
+        {shown.map((o) => (
+          <Item key={o.id}
+            title={`#${o.id} · ${o.contact?.name ?? o.contact?.phone ?? "—"}`}
+            badges={<>
+              <Badge tone={TONES[o.status]}>{ORDER_STATUS[o.status]}</Badge>
+              <Badge tone={o.payment_status === "paid" ? "success" : o.payment_status === "partial" ? "peach" : "danger"}>
+                {o.payment_status === "paid" ? "Pago" : o.payment_status === "partial" ? "Pago em parte" : "Por pagar"}
+              </Badge>
+              {o.return_status !== "none" && <Badge tone="brand">Devolução {RETURN[o.return_status].toLowerCase()}</Badge>}
+            </>}
+            text={o.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")}
+            meta={[o.delivery?.address, o.delivery?.scheduled_at && `Entrega ${o.delivery.scheduled_at.slice(8, 10)}/${o.delivery.scheduled_at.slice(5, 7)} às ${o.delivery.scheduled_at.slice(11, 16)}`, `Criada a ${day(o.created_at)}`, o.notes].filter(Boolean).join(" · ")}
+            amount={money(o.total_amount)}
+          >
+            {(o.status === "draft" || o.status === "awaiting_deposit") && <button type="button" className="act prim" onClick={() => confirmOrder(o)}>Confirmar</button>}
+            {!o.delivery && ["confirmed", "preparing"].includes(o.status) && <button type="button" className="act prim" onClick={() => setDeliveryFor(o)}>Marcar entrega</button>}
+            <button type="button" className="act" onClick={() => setInvoice(o)}>Fatura</button>
+            <button type="button" className="act quiet" onClick={() => { setReturning(o); setReturnStatus(o.return_status === "none" ? "requested" : o.return_status); setReturnNotes(o.return_notes ?? ""); }}>Devolução</button>
+            <button type="button" className="act quiet" onClick={() => setForm({ order: o })}>Editar</button>
+          </Item>
         ))}
       </div>
+      {shown.length === 0 && <p className="empty">{data.length ? "Sem resultados. Ajuste a procura ou o filtro." : "Ainda não há encomendas."}</p>}
 
-      {modal.open && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6">
-            <h2 className="text-lg font-semibold mb-4">{modal.editing ? "Editar encomenda" : "Nova encomenda"}</h2>
-
-            <div className="space-y-3">
-              <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Cliente *</span>
-                <select className="input" value={form.contact_id} onChange={e => setForm({ ...form, contact_id: +e.target.value })}>
-                  <option value={0}>Selecionar cliente...</option>
-                  {customers.map(c => <option key={c.id} value={c.id}>{c.name ?? c.phone} ({c.phone})</option>)}
-                </select>
-              </label>
-
-              <div className="grid grid-cols-3 gap-3">
-                <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Estado</span>
-                  <select className="input" value={form.status} onChange={e => setForm({ ...form, status: e.target.value })}>
-                    {STATUSES.map(s => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}
-                  </select>
-                </label>
-                <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Pagamento</span>
-                  <select className="input" value={form.payment_method} onChange={e => setForm({ ...form, payment_method: e.target.value })}>
-                    <option value="pending">Pendente</option>
-                    <option value="cash">Dinheiro</option>
-                    <option value="transfer">Transferência</option>
-                    <option value="mobile_money">Multicaixa Express</option>
-                  </select>
-                </label>
-                <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Estado pagamento</span>
-                  <select className="input" value={form.payment_status} onChange={e => setForm({ ...form, payment_status: e.target.value })}>
-                    <option value="unpaid">Por pagar</option>
-                    <option value="partial">Parcial</option>
-                    <option value="paid">Pago</option>
-                  </select>
-                </label>
-              </div>
-
-              {/* Items */}
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-medium text-gray-600">Artigos</span>
-                  <button onClick={addItem} className="text-xs text-blue-600 hover:underline">+ Adicionar artigo</button>
-                </div>
-                <div className="space-y-2">
-                  {form.items.map((item, idx) => (
-                    <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                      <div className="col-span-5">
-                        <select className="input text-xs" onChange={e => pickProduct(idx, e.target.value)} defaultValue="">
-                          <option value="">Produto/serviço</option>
-                          {products.map(p => <option key={p.id} value={p.id}>📦 {p.name}</option>)}
-                          {services.map(s => <option key={s.id + 10000} value={s.id + 10000}>🛠 {s.name}</option>)}
-                        </select>
-                        <input className="input text-xs mt-1" placeholder="Nome do artigo" value={item.name} onChange={e => setItem(idx, "name", e.target.value)} />
-                      </div>
-                      <div className="col-span-2">
-                        <input type="number" className="input text-xs" placeholder="Qtd" min={0.1} step={0.1} value={item.quantity} onChange={e => setItem(idx, "quantity", +e.target.value)} />
-                      </div>
-                      <div className="col-span-4">
-                        <input type="number" className="input text-xs" placeholder="Preço unit." min={0} value={item.unit_price} onChange={e => setItem(idx, "unit_price", +e.target.value)} />
-                      </div>
-                      <div className="col-span-1 text-center">
-                        {form.items.length > 1 && <button onClick={() => removeItem(idx)} className="text-red-400 hover:text-red-600 text-sm">×</button>}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <div className="text-right mt-2 text-sm font-semibold text-gray-700">
-                  Total: {calcTotal().toLocaleString("pt-AO")} AOA
-                </div>
-              </div>
-
-              <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Notas</span>
-                <textarea className="input" rows={2} value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} />
-              </label>
-            </div>
-
-            <div className="flex justify-end gap-2 mt-5">
-              <button onClick={() => setModal({ open: false, editing: null })} className="px-4 py-2 rounded border text-sm">Cancelar</button>
-              <button onClick={save} disabled={loading || !form.contact_id} className="bg-amber-500 text-white px-4 py-2 rounded text-sm disabled:opacity-50">
-                {loading ? "A guardar…" : "Guardar"}
-              </button>
-            </div>
-          </div>
-        </div>
+      {form && <OrderForm order={form.order} onClose={() => setForm(null)} onSaved={() => { setForm(null); reload(); }} />}
+      {deliveryFor && <DeliveryForm order={deliveryFor} onClose={() => setDeliveryFor(null)} onSaved={() => { setDeliveryFor(null); reload(); }} />}
+      {invoice && (
+        <Modal title={`Fatura da encomenda #${invoice.id}`} onClose={() => setInvoice(null)}>
+          <span className="muted">{invoice.contact?.name ?? invoice.contact?.phone}</span>
+          {invoice.items.map((i, n) => <div className="line" key={n}><span>{i.quantity}× {i.name}</span><strong>{money(i.quantity * i.unit_price)}</strong></div>)}
+          <div className="line"><span>Total</span><strong>{money(invoice.total_amount)}</strong></div>
+          <Button variant="secondary" onClick={() => act(exportInvoicePdf(invoice.id))}>Descarregar PDF</Button>
+          <Button onClick={() => { act(sendInvoiceWhatsApp(invoice.id), "Fatura enviada."); setInvoice(null); }}>Enviar ao cliente por WhatsApp</Button>
+        </Modal>
       )}
-    </div>
+      {returning && (
+        <Modal title={`Devolução da encomenda #${returning.id}`} onClose={() => setReturning(null)}>
+          <Chips label="Estado" value={returnStatus} onChange={setReturnStatus} options={(["requested", "approved", "refunded", "rejected", "none"] as const).map((v) => [v, RETURN[v]])} />
+          <Field label="Notas" hint={returnStatus === "refunded" ? "O cliente recebe uma mensagem sobre o reembolso." : undefined}>
+            <textarea className="area" rows={3} value={returnNotes} onChange={(e) => setReturnNotes(e.target.value)} />
+          </Field>
+          <Button variant="primary" onClick={saveReturn}>Guardar</Button>
+        </Modal>
+      )}
+    </section>
   );
 }

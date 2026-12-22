@@ -14,20 +14,25 @@ import { CampaignsPage } from "./components/CampaignsPage";
 import { BotPage } from "./components/BotPage";
 import { LoginPage } from "./components/LoginPage";
 import ReportsPage from "./components/ReportsPage";
+import { BrandM, Icon, Modal, useUi } from "./ui";
+import type { IconName } from "./ui";
 
-type Section = "dashboard" | "chat" | "orders" | "deliveries" | "customers" | "products" | "services" | "campaigns" | "bot" | "reports";
+export type Section = "home" | "chat" | "orders" | "deliveries" | "customers" | "products" | "services" | "campaigns" | "bot" | "reports";
 
-const NAV: { key: Section; label: string; icon: string }[] = [
-  { key: "dashboard", label: "Dashboard", icon: "📊" },
-  { key: "chat", label: "Conversas", icon: "💬" },
-  { key: "orders", label: "Encomendas", icon: "🛒" },
-  { key: "deliveries", label: "Entregas", icon: "🚚" },
-  { key: "customers", label: "Clientes", icon: "👥" },
-  { key: "products", label: "Produtos", icon: "📦" },
-  { key: "services", label: "Serviços", icon: "🛠️" },
-  { key: "campaigns", label: "Campanhas", icon: "📢" },
-  { key: "bot", label: "Bot IA", icon: "🤖" },
-  { key: "reports", label: "Relatórios", icon: "📈" },
+// As quatro primeiras ficam na barra do telemóvel; as restantes em "Mais"
+const MAIN: [Section, string, IconName][] = [
+  ["home", "Painel", "home"],
+  ["chat", "Conversas", "chat"],
+  ["orders", "Encomendas", "orders"],
+  ["deliveries", "Entregas", "deliveries"],
+];
+const REST: [Section, string, IconName][] = [
+  ["customers", "Clientes", "customers"],
+  ["products", "Produtos", "products"],
+  ["services", "Serviços", "services"],
+  ["campaigns", "Campanhas", "campaigns"],
+  ["bot", "Assistente", "bot"],
+  ["reports", "Relatórios", "reports"],
 ];
 
 function playBeep() {
@@ -48,22 +53,22 @@ function playBeep() {
 }
 
 export default function App() {
+  const { fail } = useUi();
   const [loggedIn, setLoggedIn] = useState(!!getToken());
   const [currentUser, setCurrentUser] = useState<string | null>(null);
-  const [section, setSection] = useState<Section>("dashboard");
+  const [section, setSection] = useState<Section>("home");
+  const [deliveryTab, setDeliveryTab] = useState<0 | 1>(0);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [unread, setUnread] = useState<Record<number, number>>({});
-  const [convFilter, setConvFilter] = useState<{ status: string; mode: string }>({ status: "open", mode: "" });
+  const [more, setMore] = useState(false);
   const selectedIdRef = useRef<number | null>(null);
-  selectedIdRef.current = selectedId;
+  selectedIdRef.current = section === "chat" ? selectedId : null;
 
   useEffect(() => {
     if (!loggedIn) return;
-    fetchConversations(convFilter.status || undefined, convFilter.mode || undefined)
-      .then(setConversations)
-      .catch(console.error);
-  }, [loggedIn, convFilter]);
+    fetchConversations("all").then(setConversations).catch(fail);
+  }, [loggedIn, fail]);
 
   const handleGlobalEvent = useCallback((evt: GlobalWsEvent) => {
     if (evt.type !== "new_message") return;
@@ -77,6 +82,7 @@ export default function App() {
             contact: { ...existing.contact, ...contact },
             controlled_by,
             last_message_preview: evt.last_message_preview ?? preview ?? null,
+            updated_at: new Date().toISOString(),
             // mensagem do cliente abre a janela de 24h e reabre a conversa
             ...(evt.direction === "inbound" ? { window_open: true, resolved_at: null } : {}),
           }
@@ -106,15 +112,28 @@ export default function App() {
     return () => ws.close();
   }, [loggedIn, handleGlobalEvent]);
 
+  function go(next: Section) {
+    setSection(next);
+    setDeliveryTab(0);
+    setMore(false);
+  }
+
   function selectConversation(id: number) {
     setSelectedId(id);
     setUnread(prev => ({ ...prev, [id]: 0 }));
-    if (section !== "chat") setSection("chat");
+    go("chat");
+  }
+
+  function openChat(contactId: number) {
+    const conv = conversations.find(c => c.contact.id === contactId);
+    if (conv) selectConversation(conv.id);
+    else fail(new Error("Este cliente ainda não tem conversa."));
   }
 
   function handleLogin(username: string) {
     setCurrentUser(username);
     setLoggedIn(true);
+    go("home");
   }
 
   function handleLogout() {
@@ -123,92 +142,73 @@ export default function App() {
     setCurrentUser(null);
     setSelectedId(null);
     setConversations([]);
+    setMore(false);
   }
 
-  if (!loggedIn) {
-    return <LoginPage onLogin={handleLogin} />;
-  }
+  if (!loggedIn) return <LoginPage onLogin={handleLogin} />;
 
   const selected = conversations.find((c) => c.id === selectedId) ?? null;
   const totalUnread = Object.values(unread).reduce((s, n) => s + n, 0);
+  const inChat = section === "chat" && selected;
+
+  const navButton = ([key, label, icon]: [Section, string, IconName]) => (
+    <button type="button" key={key} className={section === key ? "nav on" : "nav"} aria-current={section === key ? "page" : undefined} onClick={() => go(key)}>
+      <Icon name={icon} />
+      <span>{label}</span>
+      {key === "chat" && totalUnread > 0 && <span className="dot">{totalUnread > 99 ? "99+" : totalUnread}</span>}
+    </button>
+  );
 
   return (
-    <div className="flex h-screen font-sans text-gray-900">
-      {/* Sidebar */}
-      <nav className="w-16 bg-gray-900 flex flex-col items-center py-3 gap-0.5 shrink-0 overflow-y-auto">
-        {NAV.map((item) => {
-          const badgeCount = item.key === "chat" ? totalUnread : 0;
-          return (
-            <button
-              key={item.key}
-              onClick={() => setSection(item.key)}
-              title={item.label}
-              className={`relative w-12 h-12 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors ${
-                section === item.key ? "bg-gray-700 text-white" : "text-gray-400 hover:bg-gray-800 hover:text-white"
-              }`}
-            >
-              <span className="text-lg leading-none">{item.icon}</span>
-              <span className="leading-none" style={{ fontSize: "9px" }}>{item.label}</span>
-              {badgeCount > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 bg-red-500 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 flex items-center justify-center px-1">
-                  {badgeCount > 99 ? "99+" : badgeCount}
-                </span>
-              )}
-            </button>
-          );
-        })}
-
-        {/* Logout */}
-        <div className="mt-auto">
-          <button
-            onClick={handleLogout}
-            title={`Sair (${currentUser})`}
-            className="w-12 h-12 rounded-xl flex flex-col items-center justify-center gap-0.5 text-gray-400 hover:bg-gray-800 hover:text-white transition-colors"
-          >
-            <span className="text-lg leading-none">🚪</span>
-            <span className="leading-none" style={{ fontSize: "9px" }}>Sair</span>
-          </button>
+    <div className={inChat ? "app in-chat" : "app"}>
+      <nav className="rail" aria-label="Menu principal">
+        <div className="brand">
+          <img src="/wfinance-simbolo.svg" alt="" width="40" height="40" />
+          <span>WFinance</span>
         </div>
+        {MAIN.map(navButton)}
+        <div className="rest">{REST.map(navButton)}</div>
+        <button type="button" className="nav out" onClick={handleLogout} title={currentUser ? `Sair (${currentUser})` : "Sair"}>
+          <Icon name="logout" /><span>Sair</span>
+        </button>
+        <button type="button" className={REST.some(([k]) => k === section) ? "nav more on" : "nav more"} onClick={() => setMore(true)}>
+          <Icon name="more" /><span>Mais</span>
+        </button>
       </nav>
 
-      {/* Conteúdo */}
-      {section === "chat" ? (
-        <>
-          <ConversationList
-            conversations={conversations}
-            selectedId={selectedId}
-            onSelect={selectConversation}
-            unread={unread}
-            filter={convFilter}
-            onFilterChange={setConvFilter}
-          />
-          <main className="flex-1 flex flex-col">
+      <main className="main">
+        {section === "chat" && (
+          <>
+            <ConversationList conversations={conversations} selectedId={selectedId} onSelect={selectConversation} unread={unread} />
             {selected ? (
               <ChatWindow
+                key={selected.id}
                 conversation={selected}
-                onConversationUpdate={(updated) =>
-                  setConversations(prev => prev.map(c => c.id === updated.id ? { ...c, ...updated } : c))
-                }
+                onBack={() => setSelectedId(null)}
+                onOpenDeliveries={() => go("deliveries")}
+                onConversationUpdate={(updated) => setConversations(prev => prev.map(c => c.id === updated.id ? { ...c, ...updated } : c))}
               />
             ) : (
-              <div className="flex-1 flex items-center justify-center text-gray-400">
-                Seleciona uma conversa
-              </div>
+              <div className="chat placeholder"><BrandM /><span className="muted">Escolha uma conversa</span></div>
             )}
-          </main>
-        </>
-      ) : (
-        <main className="flex-1 flex flex-col overflow-hidden">
-          {section === "dashboard" && <DashboardPage />}
-          {section === "orders" && <OrdersPage />}
-          {section === "deliveries" && <DeliveriesPage />}
-          {section === "customers" && <CustomersPage />}
-          {section === "products" && <ProductsPage />}
-          {section === "services" && <ServicesPage />}
-          {section === "campaigns" && <CampaignsPage />}
-          {section === "bot" && <BotPage />}
-          {section === "reports" && <ReportsPage />}
-        </main>
+          </>
+        )}
+        {section === "home" && <DashboardPage conversations={conversations} onGo={go} onReady={() => { go("deliveries"); setDeliveryTab(1); }} />}
+        {section === "orders" && <OrdersPage />}
+        {section === "deliveries" && <DeliveriesPage onOpenChat={openChat} initialTab={deliveryTab} />}
+        {section === "customers" && <CustomersPage onOpenChat={openChat} />}
+        {section === "products" && <ProductsPage />}
+        {section === "services" && <ServicesPage />}
+        {section === "campaigns" && <CampaignsPage />}
+        {section === "bot" && <BotPage />}
+        {section === "reports" && <ReportsPage onProducts={() => go("products")} />}
+      </main>
+
+      {more && (
+        <Modal title="Mais" onClose={() => setMore(false)}>
+          {REST.map(([key, label]) => <button type="button" key={key} className="opt" onClick={() => go(key)}>{label}</button>)}
+          <button type="button" className="opt" onClick={handleLogout}>Sair</button>
+        </Modal>
       )}
     </div>
   );

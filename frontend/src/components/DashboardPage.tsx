@@ -1,145 +1,72 @@
-import { useEffect, useState } from "react";
-import { fetchDashboard } from "../api";
-import type { DashboardData } from "../types";
+import { useEffect } from "react";
+import { fetchDashboard, fetchOrders, fetchProducts } from "../api";
+import type { Conversation } from "../types";
+import type { Section } from "../App";
+import { BarChart, Loading, PageHeader, Stat, useLoad } from "../ui";
+import { money } from "../format";
 
-export function DashboardPage() {
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
+export function DashboardPage({ conversations, onGo, onReady }: {
+  conversations: Conversation[];
+  onGo: (s: Section) => void;
+  onReady: () => void;
+}) {
+  const { data, error, reload } = useLoad(async () => {
+    const [dashboard, orders, products] = await Promise.all([fetchDashboard(), fetchOrders(), fetchProducts()]);
+    return { dashboard, orders, products };
+  });
 
   useEffect(() => {
-    fetchDashboard().then(setData).catch(console.error).finally(() => setLoading(false));
-    const t = setInterval(() => fetchDashboard().then(setData).catch(console.error), 30000);
+    const t = setInterval(reload, 30000);
     return () => clearInterval(t);
-  }, []);
+  }, [reload]);
 
-  if (loading) return <div className="flex-1 flex items-center justify-center text-gray-400">A carregar...</div>;
-  if (!data) return <div className="flex-1 flex items-center justify-center text-gray-400">Sem dados</div>;
+  if (!data) return <section className="page"><Loading error={error} retry={reload} /></section>;
+  const d = data.dashboard;
 
-  const maxOrders = Math.max(...data.orders_by_day.map(d => d.orders), 1);
-  const maxRevenue = Math.max(...data.orders_by_day.map(d => d.revenue), 1);
+  const low = data.products.filter((p) => p.stock !== null && p.stock_min !== null && p.stock <= p.stock_min);
+  const todo = [
+    [conversations.filter((c) => !c.resolved_at && c.window_open && c.controlled_by === "human").length, "Conversas com a equipa", "Entregues a si, com a janela aberta", () => onGo("chat")],
+    [data.orders.filter((o) => o.status === "draft" || o.status === "awaiting_deposit").length, "Encomendas por confirmar", "Rascunhos e depósitos em falta", () => onGo("orders")],
+    [data.orders.filter((o) => o.delivery?.status === "pending" && o.status === "delivering").length, "Encomendas sem estafeta", "Prontas para sair", onReady],
+    [low.length, "Produtos com stock baixo", low.map((p) => p.name).join(", "), () => onGo("products")],
+  ] as const;
+  const pending = todo.filter(([n]) => n > 0);
 
   return (
-    <div className="flex-1 overflow-auto p-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold">Dashboard</h1>
-        <span className="text-xs text-gray-400">Atualiza a cada 30s</span>
+    <section className="page" aria-label="Painel">
+      <PageHeader title="Painel" sub={`${new Date().toLocaleDateString("pt-AO", { weekday: "long", day: "numeric", month: "long" })} · atualiza a cada 30 segundos`} />
+      <div className="card">
+        <h2>A fazer agora</h2>
+        {pending.map(([n, title, sub, open]) => (
+          <button type="button" className="task" key={title} onClick={open}>
+            <span className="count">{n}</span>
+            <span style={{ flex: 1, minWidth: 0 }}><strong>{title}</strong><span className="muted ell" style={{ display: "block" }}>{sub}</span></span>
+            <span style={{ color: "#8E0F74", fontWeight: 600 }}>Abrir</span>
+          </button>
+        ))}
+        {pending.length === 0 && <p className="empty">Está tudo em dia.</p>}
       </div>
-
-      {/* KPI grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <KpiCard label="Conversas abertas" value={data.conversations.open} sub={`+${data.conversations.new_today} hoje`} color="blue" />
-        <KpiCard label="Encomendas pendentes" value={data.orders.pending} sub={`${data.orders.delivering} em entrega`} color="amber" />
-        <KpiCard label="Receita do mês" value={`${data.revenue.month.toLocaleString("pt-AO")} AOA`} sub={`${data.orders.delivered_month} encomendas`} color="green" />
-        <KpiCard label="Entregas hoje" value={data.deliveries.today} sub={`${data.deliveries.on_way} a caminho`} color="purple" />
+      <div className="stats">
+        <Stat label="Conversas abertas" value={d.conversations.open} sub={`${d.conversations.new_today} ${d.conversations.new_today === 1 ? "nova" : "novas"} hoje`} />
+        <Stat label="Encomendas em aberto" value={d.orders.pending + d.orders.delivering} sub={`${d.orders.delivering} em entrega`} />
+        <Stat label="Receita do mês" value={money(d.revenue.month)} sub={`${d.orders.delivered_month} ${d.orders.delivered_month === 1 ? "encomenda" : "encomendas"}`} />
+        <Stat label="Entregas hoje" value={d.deliveries.today} sub={`${d.deliveries.on_way} a caminho`} />
       </div>
-
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <KpiCard label="Total clientes" value={data.customers.total} sub={`+${data.customers.new_month} este mês`} color="gray" />
-        <KpiCard label="Mensagens hoje" value={data.messages.today} sub={`${data.messages.inbound_today} recebidas`} color="gray" />
-        <KpiCard label="Produtos" value={data.catalog.products} sub={`${data.catalog.services} serviços`} color="gray" />
-        <KpiCard label="Receita total" value={`${data.revenue.total.toLocaleString("pt-AO")} AOA`} sub={`${data.orders.total} encomendas`} color="gray" />
+      <div className="two">
+        <BarChart title="Encomendas, últimos 7 dias" data={d.orders_by_day.map((x) => ({ label: x.date, value: x.orders }))} format={(v) => `${v} ${v === 1 ? "encomenda" : "encomendas"}`} />
+        <BarChart title="Receita entregue, últimos 7 dias" data={d.orders_by_day.map((x) => ({ label: x.date, value: x.revenue }))} format={money} />
       </div>
-
-      {/* Chart + activity */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Bar chart: encomendas últimos 7 dias */}
-        <div className="border rounded-lg p-4">
-          <h2 className="text-sm font-semibold text-gray-600 mb-4">Encomendas — últimos 7 dias</h2>
-          <div className="flex items-end gap-2 h-32">
-            {data.orders_by_day.map((d) => (
-              <div key={d.date} className="flex-1 flex flex-col items-center gap-1">
-                <div
-                  className="w-full bg-blue-500 rounded-t"
-                  style={{ height: `${Math.max(4, (d.orders / maxOrders) * 100)}px` }}
-                  title={`${d.orders} encomendas`}
-                />
-                <span className="text-xs text-gray-400">{d.date}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Bar chart: receita últimos 7 dias */}
-        <div className="border rounded-lg p-4">
-          <h2 className="text-sm font-semibold text-gray-600 mb-4">Receita entregue — últimos 7 dias</h2>
-          <div className="flex items-end gap-2 h-32">
-            {data.orders_by_day.map((d) => (
-              <div key={d.date} className="flex-1 flex flex-col items-center gap-1">
-                <div
-                  className="w-full bg-green-500 rounded-t"
-                  style={{ height: `${Math.max(4, (d.revenue / maxRevenue) * 100)}px` }}
-                  title={`${d.revenue.toLocaleString("pt-AO")} AOA`}
-                />
-                <span className="text-xs text-gray-400">{d.date}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Status breakdown */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <StatusCard title="Conversas" items={[
-          { label: "Total", value: data.conversations.total, color: "bg-gray-200" },
-          { label: "Abertas (24h)", value: data.conversations.open, color: "bg-blue-400" },
-          { label: "Novas hoje", value: data.conversations.new_today, color: "bg-blue-200" },
-          { label: "Esta semana", value: data.conversations.new_week, color: "bg-blue-100" },
-        ]} />
-        <StatusCard title="Encomendas" items={[
-          { label: "Rascunho / Confirmadas", value: data.orders.pending, color: "bg-amber-400" },
-          { label: "Em entrega", value: data.orders.delivering, color: "bg-orange-400" },
-          { label: "Entregues este mês", value: data.orders.delivered_month, color: "bg-green-400" },
-          { label: "Total", value: data.orders.total, color: "bg-gray-200" },
-        ]} />
-        <StatusCard title="Entregas" items={[
-          { label: "Agendadas para hoje", value: data.deliveries.today, color: "bg-purple-300" },
-          { label: "Pendentes", value: data.deliveries.pending, color: "bg-amber-300" },
-          { label: "A caminho", value: data.deliveries.on_way, color: "bg-green-400" },
-        ]} />
-      </div>
-    </div>
-  );
-}
-
-function KpiCard({ label, value, sub, color }: { label: string; value: string | number; sub: string; color: string }) {
-  const bg: Record<string, string> = {
-    blue: "bg-blue-50 border-blue-200",
-    green: "bg-green-50 border-green-200",
-    amber: "bg-amber-50 border-amber-200",
-    purple: "bg-purple-50 border-purple-200",
-    gray: "bg-gray-50 border-gray-200",
-  };
-  const txt: Record<string, string> = {
-    blue: "text-blue-600",
-    green: "text-green-600",
-    amber: "text-amber-600",
-    purple: "text-purple-600",
-    gray: "text-gray-700",
-  };
-  return (
-    <div className={`border rounded-lg p-4 ${bg[color] ?? bg.gray}`}>
-      <p className="text-xs text-gray-500 mb-1">{label}</p>
-      <p className={`text-2xl font-semibold ${txt[color] ?? txt.gray}`}>{value}</p>
-      <p className="text-xs text-gray-400 mt-1">{sub}</p>
-    </div>
-  );
-}
-
-function StatusCard({ title, items }: { title: string; items: { label: string; value: number; color: string }[] }) {
-  return (
-    <div className="border rounded-lg p-4">
-      <h2 className="text-sm font-semibold text-gray-600 mb-3">{title}</h2>
-      <div className="space-y-2">
-        {items.map((item) => (
-          <div key={item.label} className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <div className={`w-2 h-2 rounded-full ${item.color}`} />
-              <span className="text-sm text-gray-600">{item.label}</span>
-            </div>
-            <span className="text-sm font-semibold">{item.value}</span>
+      <div className="two">
+        {([
+          ["Clientes e mensagens", [["Total de clientes", d.customers.total], ["Novos este mês", d.customers.new_month], ["Mensagens hoje", d.messages.today], ["Recebidas hoje", d.messages.inbound_today]]],
+          ["Totais", [["Encomendas", d.orders.total], ["Receita total", money(d.revenue.total)], ["Produtos", d.catalog.products], ["Serviços", d.catalog.services]]],
+        ] as [string, [string, string | number][]][]).map(([title, rows]) => (
+          <div className="card" key={title}>
+            <h2>{title}</h2>
+            {rows.map(([label, value]) => <div className="line" key={label}><span className="muted">{label}</span><strong>{value}</strong></div>)}
           </div>
         ))}
       </div>
-    </div>
+    </section>
   );
 }

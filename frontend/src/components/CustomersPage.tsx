@@ -1,293 +1,146 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { Customer } from "../types";
 import { fetchCustomers, updateCustomer, createCustomer, importCustomersCSV, fetchCustomerHistory, exportCustomers } from "../api";
+import { Badge, Button, Chips, Field, Loading, Modal, PageHeader, useLoad, useUi } from "../ui";
+import type { Tone } from "../ui";
+import { day, money } from "../format";
+import { Item } from "./ListPage";
+import { ORDER_STATUS } from "./OrderForm";
 
-const SEGMENT_LABELS: Record<string, string> = { regular: "Regular", vip: "VIP", inactive: "Inativo", lead: "Lead" };
-const SEGMENT_COLORS: Record<string, string> = {
-  regular: "bg-gray-100 text-gray-600",
-  vip: "bg-yellow-100 text-yellow-700",
-  inactive: "bg-red-100 text-red-500",
-  lead: "bg-blue-100 text-blue-700",
+const SEGMENTS: Record<Customer["segment"], [string, Tone]> = { lead: ["Lead", "brand"], regular: ["Regular", "neutral"], vip: ["VIP", "peach"], inactive: ["Inativo", "danger"] };
+type Segment = Customer["segment"];
+type Form = { phone: string; name: string; email: string; address: string; segment: Segment; internal_notes: string };
+const BLANK: Form = { phone: "", name: "", email: "", address: "", segment: "regular", internal_notes: "" };
+type History = {
+  orders: { id: number; status: keyof typeof ORDER_STATUS; total_amount: number | null; items_count: number; created_at: string }[];
+  conversations: { id: number; controlled_by: string; last_message_preview: string | null; resolved_at: string | null; created_at: string }[];
 };
 
-type EditForm = { name: string; email: string; address: string; segment: string; internal_notes: string };
-type CreateForm = { phone: string; name: string; email: string; address: string; segment: string; internal_notes: string };
-
-export function CustomersPage() {
-  const [customers, setCustomers] = useState<Customer[]>([]);
+export function CustomersPage({ onOpenChat }: { onOpenChat: (contactId: number) => void }) {
+  const { notify, fail } = useUi();
+  const { data, error, reload } = useLoad(fetchCustomers);
   const [search, setSearch] = useState("");
-  const [segmentFilter, setSegmentFilter] = useState("all");
-  const [modal, setModal] = useState<{ open: boolean; customer: Customer | null }>({ open: false, customer: null });
-  const [createModal, setCreateModal] = useState(false);
-  const [form, setForm] = useState<EditForm>({ name: "", email: "", address: "", segment: "regular", internal_notes: "" });
-  const [createForm, setCreateForm] = useState<CreateForm>({ phone: "", name: "", email: "", address: "", segment: "regular", internal_notes: "" });
-  const [loading, setLoading] = useState(false);
-  const [importResult, setImportResult] = useState<{ created: number; skipped: number } | null>(null);
-  const [historyModal, setHistoryModal] = useState<{ open: boolean; customer: Customer | null; data: any | null }>({ open: false, customer: null, data: null });
-  const csvInputRef = useRef<HTMLInputElement>(null);
+  const [segment, setSegment] = useState<Segment | "all">("all");
+  const [editing, setEditing] = useState<{ id: number | null; form: Form } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [history, setHistory] = useState<{ customer: Customer; data: History | null } | null>(null);
+  const csvRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => { load(); }, []);
+  if (!data) return <section className="page"><Loading error={error} retry={reload} /></section>;
 
-  async function load() { setCustomers(await fetchCustomers()); }
+  const q = search.trim().toLowerCase();
+  const shown = data.filter((c) =>
+    (segment === "all" || c.segment === segment) &&
+    (!q || (c.name ?? "").toLowerCase().includes(q) || c.phone.includes(q) || (c.email ?? "").toLowerCase().includes(q)));
+  const set = (k: keyof Form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+    setEditing((s) => s && { ...s, form: { ...s.form, [k]: e.target.value } });
 
-  function openEdit(c: Customer) {
-    setForm({ name: c.name ?? "", email: c.email ?? "", address: c.address ?? "", segment: c.segment, internal_notes: c.internal_notes ?? "" });
-    setModal({ open: true, customer: c });
-  }
-
-  async function save() {
-    if (!modal.customer) return;
-    setLoading(true);
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editing) return;
+    const f = editing.form;
+    if (!editing.id && !f.phone.trim()) return notify("Falta o telefone.");
+    const values = { name: f.name || null, email: f.email || null, address: f.address || null, internal_notes: f.internal_notes || null, segment: f.segment };
+    setSaving(true);
     try {
-      await updateCustomer(modal.customer.id, { ...form, segment: form.segment as any, name: form.name || null, email: form.email || null, address: form.address || null, internal_notes: form.internal_notes || null });
-      setModal({ open: false, customer: null });
-      await load();
-    } finally { setLoading(false); }
-  }
-
-  async function saveCreate() {
-    if (!createForm.phone.trim()) return;
-    setLoading(true);
-    try {
-      await createCustomer({ ...createForm, name: createForm.name || null, email: createForm.email || null, address: createForm.address || null, internal_notes: createForm.internal_notes || null });
-      setCreateModal(false);
-      setCreateForm({ phone: "", name: "", email: "", address: "", segment: "regular", internal_notes: "" });
-      await load();
-    } catch (err: any) {
-      alert(err.message);
-    } finally { setLoading(false); }
-  }
-
-  async function openHistory(c: Customer) {
-    setHistoryModal({ open: true, customer: c, data: null });
-    try {
-      const data = await fetchCustomerHistory(c.id);
-      setHistoryModal(prev => ({ ...prev, data }));
-    } catch {}
+      if (editing.id) await updateCustomer(editing.id, values);
+      else await createCustomer({ ...values, phone: f.phone.trim() });
+      setEditing(null);
+      notify("Guardado.");
+      await reload();
+    } catch (err) {
+      fail(err);
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function handleCSV(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const result = await importCustomersCSV(file);
-      setImportResult(result);
-      await load();
-    } catch (err: any) {
-      alert(err.message);
+      const r = await importCustomersCSV(file);
+      notify(`Importação concluída: ${r.created} criados, ${r.skipped} ignorados.`);
+      await reload();
+    } catch (err) {
+      fail(err);
     }
-    if (csvInputRef.current) csvInputRef.current.value = "";
+    if (csvRef.current) csvRef.current.value = "";
   }
 
-  const filtered = customers.filter(c => {
-    const q = search.toLowerCase();
-    const matchSearch = !q || (c.name ?? "").toLowerCase().includes(q) || c.phone.includes(q) || (c.email ?? "").toLowerCase().includes(q);
-    const matchSegment = segmentFilter === "all" || c.segment === segmentFilter;
-    return matchSearch && matchSegment;
-  });
+  async function openHistory(customer: Customer) {
+    setHistory({ customer, data: null });
+    try {
+      const h = (await fetchCustomerHistory(customer.id)) as unknown as History;
+      setHistory((s) => s && { ...s, data: h });
+    } catch (err) {
+      setHistory(null);
+      fail(err);
+    }
+  }
 
   return (
-    <div className="p-6 flex-1 overflow-auto">
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="text-xl font-semibold">Clientes</h1>
-        <div className="flex gap-2 flex-wrap">
-          <input className="input text-sm w-48" placeholder="Pesquisar..." value={search} onChange={e => setSearch(e.target.value)} />
-          <select className="input text-sm w-auto" value={segmentFilter} onChange={e => setSegmentFilter(e.target.value)}>
-            <option value="all">Todos</option>
-            <option value="lead">Leads</option>
-            <option value="regular">Regulares</option>
-            <option value="vip">VIP</option>
-            <option value="inactive">Inativos</option>
-          </select>
-          <input ref={csvInputRef} type="file" accept=".csv" className="hidden" onChange={handleCSV} />
-          <button onClick={() => csvInputRef.current?.click()} className="px-3 py-1.5 border rounded text-sm hover:bg-gray-50">Importar CSV</button>
-          <button onClick={() => exportCustomers().catch(e => alert(e.message))} className="px-3 py-1.5 border rounded text-sm hover:bg-gray-50">📥 Excel</button>
-          <button onClick={() => setCreateModal(true)} className="bg-blue-600 text-white px-3 py-1.5 rounded text-sm hover:bg-blue-700">+ Novo</button>
-        </div>
+    <section className="page" aria-label="Clientes">
+      <PageHeader title="Clientes" sub={`${data.length} contactos`}>
+        <input ref={csvRef} type="file" accept=".csv" hidden onChange={handleCSV} />
+        <Button onClick={() => csvRef.current?.click()} title="Colunas: phone,name,email,address,segment,notes">Importar CSV</Button>
+        <Button onClick={() => exportCustomers().catch(fail)}>Exportar Excel</Button>
+        <Button variant="primary" onClick={() => setEditing({ id: null, form: BLANK })}>Novo cliente</Button>
+      </PageHeader>
+      <input className="search" style={{ maxWidth: 360 }} type="search" aria-label="Procurar cliente" placeholder="Procurar" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <Chips value={segment} onChange={setSegment} options={[["all", "Todos"], ["lead", "Leads"], ["regular", "Regulares"], ["vip", "VIP"], ["inactive", "Inativos"]]} />
+      <div className="rows">
+        {shown.map((c) => (
+          <Item key={c.id} title={c.name ?? c.phone}
+            badges={<Badge tone={SEGMENTS[c.segment][1]}>{SEGMENTS[c.segment][0]}</Badge>}
+            text={[c.phone, c.email].filter(Boolean).join(" · ")}
+            meta={[`${c.order_count} ${c.order_count === 1 ? "encomenda" : "encomendas"}`, c.address, `Desde ${day(c.created_at)}`].filter(Boolean).join(" · ")}
+            amount={c.total_spent > 0 ? money(c.total_spent) : "—"}
+          >
+            <button type="button" className="act" onClick={() => openHistory(c)}>Histórico</button>
+            <button type="button" className="act quiet" onClick={() => setEditing({ id: c.id, form: { phone: c.phone, name: c.name ?? "", email: c.email ?? "", address: c.address ?? "", segment: c.segment, internal_notes: c.internal_notes ?? "" } })}>Editar</button>
+          </Item>
+        ))}
       </div>
-      {importResult && (
-        <div className="mb-3 p-3 bg-green-50 border border-green-200 rounded text-sm text-green-700 flex items-center justify-between">
-          <span>Importação concluída: <strong>{importResult.created}</strong> criados, <strong>{importResult.skipped}</strong> ignorados.</span>
-          <button onClick={() => setImportResult(null)} className="text-green-500 hover:text-green-700 ml-4">✕</button>
-        </div>
-      )}
+      {shown.length === 0 && <p className="empty">{data.length ? "Sem resultados. Ajuste a procura ou o filtro." : "Ainda não há clientes."}</p>}
 
-      <table className="w-full text-sm border-collapse">
-        <thead>
-          <tr className="bg-gray-100 text-left">
-            <th className="p-3 border">Nome / Telefone</th>
-            <th className="p-3 border">Segmento</th>
-            <th className="p-3 border">Encomendas</th>
-            <th className="p-3 border">Gasto total</th>
-            <th className="p-3 border">Desde</th>
-            <th className="p-3 border">Ações</th>
-          </tr>
-        </thead>
-        <tbody>
-          {filtered.length === 0 && <tr><td colSpan={6} className="p-4 text-center text-gray-400">Sem clientes</td></tr>}
-          {filtered.map(c => (
-            <tr key={c.id} className="hover:bg-gray-50">
-              <td className="p-3 border">
-                <div className="font-medium">{c.name ?? "—"}</div>
-                <div className="text-gray-400 text-xs">{c.phone}</div>
-                {c.email && <div className="text-gray-400 text-xs">{c.email}</div>}
-              </td>
-              <td className="p-3 border">
-                <span className={`px-2 py-0.5 rounded text-xs font-semibold ${SEGMENT_COLORS[c.segment]}`}>{SEGMENT_LABELS[c.segment]}</span>
-              </td>
-              <td className="p-3 border text-center">{c.order_count}</td>
-              <td className="p-3 border font-medium">{c.total_spent > 0 ? `${c.total_spent.toLocaleString("pt-AO")} AOA` : "—"}</td>
-              <td className="p-3 border text-gray-400 text-xs">{new Date(c.created_at).toLocaleDateString("pt-AO")}</td>
-              <td className="p-3 border">
-                <div className="flex gap-2">
-                  <button onClick={() => openEdit(c)} className="text-blue-600 hover:underline text-xs">Editar</button>
-                  <button onClick={() => openHistory(c)} className="text-gray-500 hover:underline text-xs">Histórico</button>
-                </div>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-
-      {modal.open && modal.customer && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg shadow-xl w-full max-w-md p-6">
-            <h2 className="text-lg font-semibold mb-1">Editar cliente</h2>
-            <p className="text-sm text-gray-400 mb-4">{modal.customer.phone}</p>
-            <div className="space-y-3">
-              <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Nome</span>
-                <input className="input" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
-              </label>
-              <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Email</span>
-                <input type="email" className="input" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} />
-              </label>
-              <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Morada</span>
-                <textarea className="input" rows={2} value={form.address} onChange={e => setForm({ ...form, address: e.target.value })} />
-              </label>
-              <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Segmento</span>
-                <select className="input" value={form.segment} onChange={e => setForm({ ...form, segment: e.target.value })}>
-                  <option value="lead">Lead</option>
-                  <option value="regular">Regular</option>
-                  <option value="vip">VIP</option>
-                  <option value="inactive">Inativo</option>
-                </select>
-              </label>
-              <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Notas internas</span>
-                <textarea className="input" rows={3} placeholder="Apenas visível pela equipa..." value={form.internal_notes} onChange={e => setForm({ ...form, internal_notes: e.target.value })} />
-              </label>
-            </div>
-            <div className="flex justify-end gap-2 mt-5">
-              <button onClick={() => setModal({ open: false, customer: null })} className="px-4 py-2 rounded border text-sm">Cancelar</button>
-              <button onClick={save} disabled={loading} className="bg-blue-600 text-white px-4 py-2 rounded text-sm disabled:opacity-50">
-                {loading ? "A guardar…" : "Guardar"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* History Modal */}
-      {historyModal.open && historyModal.customer && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl p-6 max-h-[85vh] flex flex-col">
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <h2 className="text-lg font-semibold">Histórico do cliente</h2>
-                <p className="text-sm text-gray-400">{historyModal.customer.name ?? historyModal.customer.phone}</p>
-              </div>
-              <button onClick={() => setHistoryModal({ open: false, customer: null, data: null })} className="text-gray-400 hover:text-gray-600 text-xl">✕</button>
-            </div>
-            {!historyModal.data ? (
-              <p className="text-sm text-gray-400 text-center py-8">A carregar...</p>
-            ) : (
-              <div className="overflow-y-auto space-y-4">
-                <div>
-                  <h3 className="text-sm font-semibold text-gray-700 mb-2">Encomendas ({historyModal.data.orders.length})</h3>
-                  {historyModal.data.orders.length === 0 ? (
-                    <p className="text-xs text-gray-400">Sem encomendas</p>
-                  ) : (
-                    <table className="w-full text-xs border-collapse">
-                      <thead><tr className="bg-gray-50"><th className="p-2 border text-left">ID</th><th className="p-2 border text-left">Estado</th><th className="p-2 border text-left">Artigos</th><th className="p-2 border text-right">Total</th><th className="p-2 border text-left">Data</th></tr></thead>
-                      <tbody>
-                        {historyModal.data.orders.map((o: any) => (
-                          <tr key={o.id} className="hover:bg-gray-50">
-                            <td className="p-2 border">#{o.id}</td>
-                            <td className="p-2 border">{o.status}</td>
-                            <td className="p-2 border text-center">{o.items_count}</td>
-                            <td className="p-2 border text-right">{o.total_amount != null ? `${o.total_amount.toLocaleString("pt-AO")} AOA` : "—"}</td>
-                            <td className="p-2 border text-gray-400">{new Date(o.created_at).toLocaleDateString("pt-AO")}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-                <div>
-                  <h3 className="text-sm font-semibold text-gray-700 mb-2">Conversas ({historyModal.data.conversations.length})</h3>
-                  {historyModal.data.conversations.length === 0 ? (
-                    <p className="text-xs text-gray-400">Sem conversas</p>
-                  ) : (
-                    <table className="w-full text-xs border-collapse">
-                      <thead><tr className="bg-gray-50"><th className="p-2 border text-left">ID</th><th className="p-2 border text-left">Modo</th><th className="p-2 border text-left">Última mensagem</th><th className="p-2 border text-left">Estado</th><th className="p-2 border text-left">Data</th></tr></thead>
-                      <tbody>
-                        {historyModal.data.conversations.map((cv: any) => (
-                          <tr key={cv.id} className="hover:bg-gray-50">
-                            <td className="p-2 border">#{cv.id}</td>
-                            <td className="p-2 border">{cv.controlled_by === "bot" ? "🤖 Bot" : "👤 Humano"}</td>
-                            <td className="p-2 border text-gray-500 truncate max-w-xs">{cv.last_message_preview ?? "—"}</td>
-                            <td className="p-2 border">{cv.resolved_at ? "✅ Resolvida" : "Aberta"}</td>
-                            <td className="p-2 border text-gray-400">{new Date(cv.created_at).toLocaleDateString("pt-AO")}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-              </div>
+      {editing && (
+        <Modal title={editing.id ? "Editar cliente" : "Novo cliente"} onClose={() => setEditing(null)}>
+          <form className="menu" style={{ gap: 14 }} onSubmit={save}>
+            {editing.id ? <span className="muted">{editing.form.phone}</span> : (
+              <Field label="Telefone *"><input className="search" type="tel" placeholder="244912345678" value={editing.form.phone} onChange={set("phone")} /></Field>
             )}
-          </div>
-        </div>
+            <Field label="Nome"><input className="search" value={editing.form.name} onChange={set("name")} /></Field>
+            <Field label="Email"><input className="search" type="email" value={editing.form.email} onChange={set("email")} /></Field>
+            <Field label="Morada"><textarea className="area" rows={2} value={editing.form.address} onChange={set("address")} /></Field>
+            <Chips label="Segmento" value={editing.form.segment} onChange={(v) => setEditing({ ...editing, form: { ...editing.form, segment: v } })}
+              options={Object.entries(SEGMENTS).map(([v, [l]]) => [v as Segment, l])} />
+            <Field label="Notas internas" hint="Só a equipa vê."><textarea className="area" rows={3} value={editing.form.internal_notes} onChange={set("internal_notes")} /></Field>
+            <div className="acts">
+              <Button variant="primary" type="submit" disabled={saving}>{saving ? "A guardar…" : "Guardar"}</Button>
+              <Button variant="ghost" onClick={() => setEditing(null)}>Cancelar</Button>
+            </div>
+          </form>
+        </Modal>
       )}
 
-      {createModal && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg shadow-xl w-full max-w-md p-6">
-            <h2 className="text-lg font-semibold mb-4">Novo contacto</h2>
-            <div className="space-y-3">
-              <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Telefone *</span>
-                <input className="input" placeholder="244912345678" value={createForm.phone} onChange={e => setCreateForm({ ...createForm, phone: e.target.value })} />
-              </label>
-              <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Nome</span>
-                <input className="input" value={createForm.name} onChange={e => setCreateForm({ ...createForm, name: e.target.value })} />
-              </label>
-              <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Email</span>
-                <input type="email" className="input" value={createForm.email} onChange={e => setCreateForm({ ...createForm, email: e.target.value })} />
-              </label>
-              <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Morada</span>
-                <textarea className="input" rows={2} value={createForm.address} onChange={e => setCreateForm({ ...createForm, address: e.target.value })} />
-              </label>
-              <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Segmento</span>
-                <select className="input" value={createForm.segment} onChange={e => setCreateForm({ ...createForm, segment: e.target.value })}>
-                  <option value="lead">Lead</option>
-                  <option value="regular">Regular</option>
-                  <option value="vip">VIP</option>
-                  <option value="inactive">Inativo</option>
-                </select>
-              </label>
-              <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Notas internas</span>
-                <textarea className="input" rows={2} placeholder="Apenas visível pela equipa..." value={createForm.internal_notes} onChange={e => setCreateForm({ ...createForm, internal_notes: e.target.value })} />
-              </label>
-            </div>
-            <p className="text-xs text-gray-400 mt-2">Para CSV: colunas <code>phone,name,email,address,segment,notes</code></p>
-            <div className="flex justify-end gap-2 mt-5">
-              <button onClick={() => setCreateModal(false)} className="px-4 py-2 rounded border text-sm">Cancelar</button>
-              <button onClick={saveCreate} disabled={loading || !createForm.phone.trim()} className="bg-blue-600 text-white px-4 py-2 rounded text-sm disabled:opacity-50">
-                {loading ? "A criar…" : "Criar"}
-              </button>
-            </div>
-          </div>
-        </div>
+      {history && (
+        <Modal title={`Histórico de ${history.customer.name ?? history.customer.phone}`} onClose={() => setHistory(null)}>
+          {!history.data ? <span className="muted">A carregar…</span> : (
+            <>
+              <strong>Encomendas ({history.data.orders.length})</strong>
+              {history.data.orders.map((o) => (
+                <div className="line" key={o.id}><span>#{o.id} · {ORDER_STATUS[o.status] ?? o.status} · {day(o.created_at)}</span><strong>{money(o.total_amount)}</strong></div>
+              ))}
+              <strong>Conversas ({history.data.conversations.length})</strong>
+              {history.data.conversations.map((c) => (
+                <div className="line" key={c.id}><span className="ell">{c.last_message_preview ?? "—"}</span><span className="muted">{c.resolved_at ? "Resolvida" : "Aberta"}</span></div>
+              ))}
+              {history.data.conversations.length > 0 && <Button onClick={() => onOpenChat(history.customer.id)}>Abrir conversa</Button>}
+            </>
+          )}
+        </Modal>
       )}
-    </div>
+    </section>
   );
 }
