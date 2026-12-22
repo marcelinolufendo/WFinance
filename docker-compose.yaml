@@ -10,11 +10,15 @@ services:
     volumes:
       - media_data:/app/media
     networks:
-      - coolify
+      coolify: {}
+      default:
+        # nome único: "backend" pode colidir com outras aplicações na rede partilhada
+        aliases:
+          - wfinance-backend
     expose:
       - "8000"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/docs"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5)"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -27,12 +31,14 @@ services:
     restart: unless-stopped
     networks:
       - coolify
+      - default
     expose:
       - "80"
     depends_on:
       - backend
     labels:
       - "traefik.enable=true"
+      - "traefik.docker.network=coolify"
       - "traefik.http.routers.${COOLIFY_RESOURCE_UUID}.rule=Host(`${COOLIFY_FQDN}`)"
       - "traefik.http.routers.${COOLIFY_RESOURCE_UUID}.entrypoints=https"
       - "traefik.http.routers.${COOLIFY_RESOURCE_UUID}.tls=true"
