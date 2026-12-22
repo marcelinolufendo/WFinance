@@ -8,7 +8,6 @@ from typing import Optional, List
 
 from app.database import get_db
 from app.models.orders import Order, Delivery, OrderStatus, PaymentMethod, PaymentStatus, DeliveryStatus, ReturnStatus
-from app.models.contact import Contact
 
 router = APIRouter(tags=["orders"])
 
@@ -41,6 +40,25 @@ class DeliveryIn(BaseModel):
     status: DeliveryStatus = DeliveryStatus.pending
 
 
+# populate_existing: recarrega as relações mesmo que o objecto já esteja na sessão
+async def _load_order(db: AsyncSession, order_id: int) -> Order:
+    return await db.scalar(
+        select(Order)
+        .where(Order.id == order_id)
+        .options(selectinload(Order.contact), selectinload(Order.delivery))
+        .execution_options(populate_existing=True)
+    )
+
+
+async def _load_delivery(db: AsyncSession, delivery_id: int) -> Delivery:
+    return await db.scalar(
+        select(Delivery)
+        .where(Delivery.id == delivery_id)
+        .options(selectinload(Delivery.order).selectinload(Order.contact))
+        .execution_options(populate_existing=True)
+    )
+
+
 # ── Orders ────────────────────────────────────────────────────────────────────
 
 @router.get("/orders")
@@ -71,10 +89,7 @@ async def create_order(body: OrderIn, db: AsyncSession = Depends(get_db)):
     )
     db.add(o)
     await db.commit()
-    await db.refresh(o)
-    contact = await db.get(Contact, o.contact_id)
-    o.contact = contact
-    return _order_dict(o)
+    return _order_dict(await _load_order(db, o.id))
 
 
 @router.get("/orders/{order_id}")
@@ -111,8 +126,7 @@ async def update_order(order_id: int, body: OrderIn, db: AsyncSession = Depends(
     o.total_amount = total
     o.notes = body.notes
     await db.commit()
-    await db.refresh(o)
-    return _order_dict(o)
+    return _order_dict(await _load_order(db, o.id))
 
 
 _STATUS_MSGS = {
@@ -191,7 +205,7 @@ async def update_return_status(
 
 @router.delete("/orders/{order_id}", status_code=204)
 async def delete_order(order_id: int, db: AsyncSession = Depends(get_db)):
-    o = await db.get(Order, order_id)
+    o = await db.get(Order, order_id, options=[selectinload(Order.delivery)])
     if not o:
         raise HTTPException(404, "Encomenda não encontrada")
     await db.delete(o)
@@ -219,8 +233,7 @@ async def create_delivery(order_id: int, body: DeliveryIn, db: AsyncSession = De
     db.add(d)
     o.status = OrderStatus.delivering
     await db.commit()
-    await db.refresh(d)
-    return _delivery_dict(d)
+    return _delivery_dict(await _load_delivery(db, d.id))
 
 
 @router.put("/deliveries/{delivery_id}")

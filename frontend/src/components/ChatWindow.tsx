@@ -55,6 +55,10 @@ export function ChatWindow({ conversation, onModeChange, onConversationUpdate }:
   }, [conversation.id]);
 
   useEffect(() => {
+    setResolved(!!conversation.resolved_at);
+  }, [conversation.resolved_at]);
+
+  useEffect(() => {
     fetchMessages(conversation.id).then(setMessages).catch(console.error);
     fetchQuickReplies().then(setQuickReplies).catch(console.error);
 

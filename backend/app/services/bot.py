@@ -163,7 +163,7 @@ async def bot_reply(
 
 async def _run_consultar_pedidos(contact_id: int, estado: str, db: AsyncSession) -> str:
     """Executa a tool: devolve encomendas do cliente em JSON."""
-    from app.models.orders import Order, OrderStatus
+    from app.models.orders import Order, OrderStatus, SALE_STATUSES
 
     active_statuses = {
         OrderStatus.draft, OrderStatus.confirmed,
@@ -180,7 +180,7 @@ async def _run_consultar_pedidos(contact_id: int, estado: str, db: AsyncSession)
     if estado == "activos":
         orders = [o for o in orders if o.status in active_statuses]
     elif estado == "entregues":
-        orders = [o for o in orders if o.status == OrderStatus.delivered]
+        orders = [o for o in orders if o.status in SALE_STATUSES]
     elif estado == "cancelados":
         orders = [o for o in orders if o.status == OrderStatus.cancelled]
 
@@ -356,6 +356,7 @@ def _parse_response(raw: str) -> dict[str, Any]:
                 "reply": data["reply"],
                 "action": data.get("action"),
                 "items": data.get("items"),
+                "delivery": data.get("delivery"),
             }
     except (json.JSONDecodeError, ValueError):
         pass

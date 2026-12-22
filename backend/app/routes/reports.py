@@ -101,8 +101,8 @@ async def get_reports(db: AsyncSession = Depends(get_db)):
         SELECT
             (SELECT COUNT(*) FROM conversations) as total_conversations,
             (SELECT COUNT(*) FROM conversations WHERE resolved_at IS NOT NULL) as resolved,
-            (SELECT COUNT(*) FROM orders WHERE status = 'delivered') as delivered_orders,
-            (SELECT COALESCE(SUM(total_amount),0) FROM orders WHERE status = 'delivered') as total_revenue,
+            (SELECT COUNT(*) FROM orders WHERE status IN ('delivered', 'completed')) as delivered_orders,
+            (SELECT COALESCE(SUM(total_amount),0) FROM orders WHERE status IN ('delivered', 'completed')) as total_revenue,
             (SELECT COUNT(*) FROM contacts) as total_customers,
             (SELECT COUNT(*) FROM messages WHERE direction = 'inbound') as inbound_messages,
             (SELECT COUNT(*) FROM messages WHERE direction = 'outbound') as outbound_messages

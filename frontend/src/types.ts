@@ -81,13 +81,16 @@ export interface Tag {
 }
 
 export interface ReportData {
-  avg_response_time_minutes: number | null;
-  conversion_rate: number;
+  avg_response_minutes: number | null;
+  conversion_rate: number; // já vem em percentagem
   top_words: { word: string; count: number }[];
-  conversations_per_day: { date: string; count: number }[];
-  orders_per_day: { date: string; orders: number; revenue: number }[];
+  conversations_by_day: { date: string; conversations: number }[];
+  orders_by_day: { date: string; orders: number; revenue: number }[];
   stock_alerts: { id: number; name: string; stock: number; stock_min: number }[];
-  totals: { conversations: number; orders: number; revenue: number; customers: number };
+  totals: {
+    conversations: number; resolved: number; delivered_orders: number; total_revenue: number;
+    customers: number; inbound_messages: number; outbound_messages: number;
+  };
 }
 
 export interface OrderPayload {

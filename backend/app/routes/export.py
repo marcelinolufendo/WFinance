@@ -1,4 +1,7 @@
+import logging
 from io import BytesIO
+
+import httpx
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
@@ -11,6 +14,7 @@ from app.models.contact import Contact
 from app.models.orders import Order
 from app.services import whatsapp as wa
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/export", tags=["export"])
 
 
@@ -79,6 +83,10 @@ async def export_invoice_pdf(order_id: int, db: AsyncSession = Depends(get_db)):
     contact = o.contact
     items = o.items or []
 
+    # As fontes base do PDF só suportam Latin-1 (um emoji ou "—" fazia o pedido falhar)
+    def latin(text: str) -> str:
+        return text.encode("latin-1", errors="replace").decode("latin-1")
+
     pdf = FPDF()
     pdf.add_page()
     pdf.set_margins(20, 20, 20)
@@ -100,10 +108,10 @@ async def export_invoice_pdf(order_id: int, db: AsyncSession = Depends(get_db)):
     pdf.set_font("Helvetica", size=10)
     pdf.set_text_color(55, 65, 81)
     if contact:
-        pdf.cell(0, 6, contact.name or "—", ln=True)
-        pdf.cell(0, 6, f"Tel: {contact.phone}", ln=True)
+        pdf.cell(0, 6, latin(contact.name or "-"), ln=True)
+        pdf.cell(0, 6, latin(f"Tel: {contact.phone}"), ln=True)
         if contact.address:
-            pdf.cell(0, 6, contact.address, ln=True)
+            pdf.cell(0, 6, latin(contact.address), ln=True)
     pdf.ln(5)
 
     # Items table header
@@ -120,7 +128,7 @@ async def export_invoice_pdf(order_id: int, db: AsyncSession = Depends(get_db)):
     pdf.set_font("Helvetica", size=10)
     pdf.set_text_color(55, 65, 81)
     for item in items:
-        name = str(item.get("name", ""))[:45]
+        name = latin(str(item.get("name", "")))[:45]
         qty = item.get("quantity", 1)
         price = float(item.get("unit_price", 0))
         total = qty * price
@@ -146,7 +154,7 @@ async def export_invoice_pdf(order_id: int, db: AsyncSession = Depends(get_db)):
     pdf.cell(0, 5, f"Metodo de pagamento: {o.payment_method.value}", ln=True)
     pdf.cell(0, 5, f"Estado do pagamento: {o.payment_status.value}", ln=True)
     if o.notes:
-        pdf.cell(0, 5, f"Notas: {o.notes}", ln=True)
+        pdf.cell(0, 5, latin(f"Notas: {o.notes}"), ln=True)
 
     buf = BytesIO(bytes(pdf.output()))
     buf.seek(0)
@@ -189,5 +197,9 @@ async def send_invoice_whatsapp(order_id: int, db: AsyncSession = Depends(get_db
     if o.notes:
         lines.append(f"Notas: {o.notes}")
 
-    await wa.send_text(contact.phone, "\n".join(lines))
+    try:
+        await wa.send_text(contact.phone, "\n".join(lines))
+    except httpx.HTTPError as exc:
+        logger.error("Falha ao enviar fatura #%s: %s", o.id, exc)
+        raise HTTPException(502, "O WhatsApp não aceitou a fatura")
     return {"detail": "Fatura enviada via WhatsApp"}

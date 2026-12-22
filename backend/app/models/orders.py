@@ -16,6 +16,10 @@ class OrderStatus(PyEnum):
     cancelled = "cancelled"
 
 
+# Estados que contam como venda: entregue (a aguardar confirmação) e concluída
+SALE_STATUSES = (OrderStatus.delivered, OrderStatus.completed)
+
+
 class PaymentMethod(PyEnum):
     cash = "cash"
     transfer = "transfer"
@@ -56,7 +60,9 @@ class Order(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     contact: Mapped["Contact"] = relationship()
-    delivery: Mapped["Delivery | None"] = relationship(back_populates="order", uselist=False)
+    delivery: Mapped["Delivery | None"] = relationship(
+        back_populates="order", uselist=False, cascade="all, delete-orphan"
+    )
 
 
 class DeliveryStatus(PyEnum):

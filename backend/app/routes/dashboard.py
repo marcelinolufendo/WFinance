@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from app.database import get_db
 from app.models.conversation import Conversation
 from app.models.message import Message, Direction
-from app.models.orders import Order, Delivery, OrderStatus, DeliveryStatus
+from app.models.orders import Order, Delivery, OrderStatus, DeliveryStatus, SALE_STATUSES
 from app.models.contact import Contact
 from app.models.catalog import Product, Service
 
@@ -55,14 +55,14 @@ async def dashboard(db: AsyncSession = Depends(get_db)):
     )
     orders_delivered_month = await db.scalar(
         select(func.count()).select_from(Order)
-        .where(Order.status == OrderStatus.delivered, Order.updated_at >= month_start)
+        .where(Order.status.in_(SALE_STATUSES), Order.updated_at >= month_start)
     )
     revenue_month = await db.scalar(
         select(func.sum(Order.total_amount))
-        .where(Order.status == OrderStatus.delivered, Order.updated_at >= month_start)
+        .where(Order.status.in_(SALE_STATUSES), Order.updated_at >= month_start)
     )
     revenue_total = await db.scalar(
-        select(func.sum(Order.total_amount)).where(Order.status == OrderStatus.delivered)
+        select(func.sum(Order.total_amount)).where(Order.status.in_(SALE_STATUSES))
     )
 
     # ── Entregas ──────────────────────────────────────────────────────────────
@@ -97,7 +97,7 @@ async def dashboard(db: AsyncSession = Depends(get_db)):
         )
         revenue = await db.scalar(
             select(func.sum(Order.total_amount))
-            .where(Order.status == OrderStatus.delivered, Order.updated_at >= day, Order.updated_at < next_day)
+            .where(Order.status.in_(SALE_STATUSES), Order.updated_at >= day, Order.updated_at < next_day)
         )
         orders_by_day.append({
             "date": day.strftime("%d/%m"),

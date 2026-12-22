@@ -84,7 +84,7 @@ export function CampaignsPage() {
     setSendingId(c.id);
     try {
       const result = await sendCampaign(c.id, segment || undefined);
-      alert(`Campanha enviada com sucesso!\nMensagens enviadas: ${result.sent} / ${result.total_contacts} contactos`);
+      alert(`Envio terminado.\nEnviadas: ${result.sent} de ${result.total_contacts}\nFalharam: ${result.failed}\nIgnoradas (fora da janela de 24h, sem template): ${result.skipped}`);
       await load();
     } catch (e: any) {
       alert(e.message);
@@ -128,9 +128,9 @@ export function CampaignsPage() {
               <div className="flex gap-2 ml-4 flex-wrap justify-end">
                 <button
                   onClick={() => handleSend(c)}
-                  disabled={sendingId === c.id || !c.message_template}
+                  disabled={sendingId === c.id || (!c.message_template && !c.template_name)}
                   className="bg-purple-600 text-white px-3 py-1 rounded text-sm hover:bg-purple-700 disabled:opacity-50"
-                  title={!c.message_template ? "Adiciona uma mensagem primeiro" : "Enviar via WhatsApp"}
+                  title={!c.message_template && !c.template_name ? "Adiciona uma mensagem ou um template primeiro" : "Enviar via WhatsApp"}
                 >
                   {sendingId === c.id ? "A enviar…" : "📤 Enviar"}
                 </button>
@@ -155,6 +155,12 @@ export function CampaignsPage() {
               </label>
               <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Mensagem da campanha</span>
                 <textarea className="input" rows={4} placeholder="Texto que será enviado aos clientes…" value={form.message_template ?? ""} onChange={(e) => setForm({ ...form, message_template: e.target.value })} />
+              </label>
+              <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Nome do template aprovado na Meta</span>
+                <input className="input" placeholder="Obrigatório para clientes fora da janela de 24h" value={form.template_name ?? ""} onChange={(e) => setForm({ ...form, template_name: e.target.value.trim() || null })} />
+              </label>
+              <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Idioma do template</span>
+                <input className="input" value={form.template_language ?? "pt_BR"} onChange={(e) => setForm({ ...form, template_language: e.target.value })} />
               </label>
               <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Estado</span>
                 <select className="input" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as Status })}>

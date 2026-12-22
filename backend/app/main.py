@@ -31,7 +31,15 @@ async def _run_migrations(conn) -> None:
         "ALTER TABLE conversations ADD COLUMN IF NOT EXISTS internal_notes VARCHAR(2000)",
         "ALTER TABLE conversations ADD COLUMN IF NOT EXISTS last_message_preview VARCHAR(120)",
         "ALTER TABLE products ADD COLUMN IF NOT EXISTS stock_min INTEGER",
-        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS return_status VARCHAR(20) NOT NULL DEFAULT 'none'",
+        "DO $$ BEGIN CREATE TYPE returnstatus AS ENUM ('none', 'requested', 'approved', 'refunded', 'rejected'); "
+        "EXCEPTION WHEN duplicate_object THEN null; END $$",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS return_status returnstatus NOT NULL DEFAULT 'none'",
+        # versões anteriores criaram a coluna como VARCHAR
+        "DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() "
+        "AND table_name = 'orders' AND column_name = 'return_status' AND udt_name = 'varchar') THEN "
+        "ALTER TABLE orders ALTER COLUMN return_status DROP DEFAULT; "
+        "ALTER TABLE orders ALTER COLUMN return_status TYPE returnstatus USING return_status::returnstatus; "
+        "ALTER TABLE orders ALTER COLUMN return_status SET DEFAULT 'none'; END IF; END $$",
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS return_notes TEXT",
         "ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS template_name VARCHAR(100)",
         "ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS template_language VARCHAR(20) DEFAULT 'pt_BR'",

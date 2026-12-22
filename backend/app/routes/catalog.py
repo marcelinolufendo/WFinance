@@ -2,12 +2,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+import logging
 from datetime import datetime
 from typing import Optional
 
 from app.database import get_db
 from app.models.catalog import Product, Service, Campaign, ProductStatus, CampaignStatus
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["catalog"])
 
 
@@ -187,15 +189,17 @@ async def delete_campaign(campaign_id: int, db: AsyncSession = Depends(get_db)):
 
 @router.post("/campaigns/{campaign_id}/send")
 async def send_campaign(campaign_id: int, body: CampaignSendIn, db: AsyncSession = Depends(get_db)):
-    from app.models.contact import Contact, ContactSegment
-    from app.services.whatsapp import send_text
+    from datetime import timedelta
+    from app.models.contact import Contact
+    from app.models.conversation import Conversation
+    from app.services.whatsapp import send_text, send_template
     import asyncio
 
     c = await db.get(Campaign, campaign_id)
     if not c:
         raise HTTPException(404, "Campanha não encontrada")
-    if not c.message_template:
-        raise HTTPException(400, "Campanha sem template de mensagem")
+    if not c.template_name and not c.message_template:
+        raise HTTPException(400, "Campanha sem template nem mensagem")
 
     q = select(Contact).where(Contact.phone.isnot(None))
     segment = body.target_segment or c.target_segment
@@ -204,22 +208,44 @@ async def send_campaign(campaign_id: int, body: CampaignSendIn, db: AsyncSession
 
     contacts = (await db.scalars(q)).all()
     if not contacts:
-        return {"sent": 0, "message": "Nenhum contacto encontrado para o segmento"}
+        return {"sent": 0, "failed": 0, "skipped": 0, "total_contacts": 0}
 
-    sent = 0
-    for contact in contacts:
-        try:
-            msg = c.message_template.replace("{nome}", contact.name or "Cliente")
-            asyncio.create_task(send_text(contact.phone, msg))
-            sent += 1
-        except Exception:
-            pass
+    # Texto livre só é aceite pela Meta dentro da janela de 24h; fora dela é preciso um template
+    targets = contacts
+    if not c.template_name:
+        open_ids = set((await db.scalars(
+            select(Conversation.contact_id)
+            .where(Conversation.last_client_message_at > datetime.utcnow() - timedelta(hours=24))
+        )).all())
+        targets = [ct for ct in contacts if ct.id in open_ids]
+
+    limit = asyncio.Semaphore(10)
+
+    async def deliver(contact) -> bool:
+        async with limit:
+            try:
+                if c.template_name:
+                    await send_template(contact.phone, c.template_name, c.template_language or "pt_BR")
+                else:
+                    await send_text(contact.phone, c.message_template.replace("{nome}", contact.name or "Cliente"))
+                return True
+            except Exception as exc:
+                logger.error("Falha ao enviar campanha %s ao contacto %s: %s", c.id, contact.id, exc)
+                return False
+
+    results = await asyncio.gather(*(deliver(ct) for ct in targets))
+    sent = sum(results)
 
     c.sent_count = (c.sent_count or 0) + sent
     c.target_segment = segment
     await db.commit()
 
-    return {"sent": sent, "total_contacts": len(contacts)}
+    return {
+        "sent": sent,
+        "failed": len(targets) - sent,
+        "skipped": len(contacts) - len(targets),
+        "total_contacts": len(contacts),
+    }
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────

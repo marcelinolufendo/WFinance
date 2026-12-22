@@ -38,6 +38,7 @@ async def delete_tag(tag_id: int, db: AsyncSession = Depends(get_db)):
     tag = await db.get(Tag, tag_id)
     if not tag:
         raise HTTPException(404, "Etiqueta não encontrada")
+    await db.execute(delete(conversation_tags).where(conversation_tags.c.tag_id == tag_id))
     await db.delete(tag)
     await db.commit()
 

@@ -48,7 +48,10 @@ async def reset_db():
 
 @pytest_asyncio.fixture
 async def client():
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+    from app.services.auth import create_token
+
+    headers = {"Authorization": f"Bearer {create_token('teste')}"}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers=headers) as c:
         yield c
 
 
