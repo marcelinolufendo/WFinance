@@ -141,7 +141,8 @@ export async function updateOrder(id: number, data: OrderPayload): Promise<Order
 }
 
 export async function deleteOrder(id: number): Promise<void> {
-  await apiFetch(`${BASE}/orders/${id}`, { method: "DELETE" });
+  const r = await apiFetch(`${BASE}/orders/${id}`, { method: "DELETE" });
+  if (!r.ok) throw new Error("A operação falhou");
 }
 
 // ---------------------------------------------------------------------------
@@ -228,7 +229,8 @@ export async function updateProduct(id: number, data: Omit<Product, "id" | "crea
 }
 
 export async function deleteProduct(id: number): Promise<void> {
-  await apiFetch(`${BASE}/products/${id}`, { method: "DELETE" });
+  const r = await apiFetch(`${BASE}/products/${id}`, { method: "DELETE" });
+  if (!r.ok) throw new Error("A operação falhou");
 }
 
 // ---------------------------------------------------------------------------
@@ -254,7 +256,8 @@ export async function updateService(id: number, data: Omit<Service, "id" | "crea
 }
 
 export async function deleteService(id: number): Promise<void> {
-  await apiFetch(`${BASE}/services/${id}`, { method: "DELETE" });
+  const r = await apiFetch(`${BASE}/services/${id}`, { method: "DELETE" });
+  if (!r.ok) throw new Error("A operação falhou");
 }
 
 // ---------------------------------------------------------------------------
@@ -280,7 +283,8 @@ export async function updateCampaign(id: number, data: Omit<Campaign, "id" | "cr
 }
 
 export async function deleteCampaign(id: number): Promise<void> {
-  await apiFetch(`${BASE}/campaigns/${id}`, { method: "DELETE" });
+  const r = await apiFetch(`${BASE}/campaigns/${id}`, { method: "DELETE" });
+  if (!r.ok) throw new Error("A operação falhou");
 }
 
 // ---------------------------------------------------------------------------
@@ -318,7 +322,8 @@ export async function updateKnowledge(id: number, data: Omit<KnowledgeEntry, "id
 }
 
 export async function deleteKnowledge(id: number): Promise<void> {
-  await apiFetch(`${BASE}/knowledge-base/${id}`, { method: "DELETE" });
+  const r = await apiFetch(`${BASE}/knowledge-base/${id}`, { method: "DELETE" });
+  if (!r.ok) throw new Error("A operação falhou");
 }
 
 // ---------------------------------------------------------------------------
@@ -338,7 +343,8 @@ export async function createQuickReply(data: { title: string; content: string })
 }
 
 export async function deleteQuickReply(id: number): Promise<void> {
-  await apiFetch(`${BASE}/quick-replies/${id}`, { method: "DELETE" });
+  const r = await apiFetch(`${BASE}/quick-replies/${id}`, { method: "DELETE" });
+  if (!r.ok) throw new Error("A operação falhou");
 }
 
 // ---------------------------------------------------------------------------
@@ -358,19 +364,22 @@ export async function createTag(data: { name: string; color: string }): Promise<
 }
 
 export async function deleteTag(id: number): Promise<void> {
-  await apiFetch(`${BASE}/tags/${id}`, { method: "DELETE" });
+  const r = await apiFetch(`${BASE}/tags/${id}`, { method: "DELETE" });
+  if (!r.ok) throw new Error("A operação falhou");
 }
 
 export async function addTagToConversation(conversationId: number, tagId: number): Promise<void> {
-  await apiFetch(`${BASE}/conversations/${conversationId}/tags/${tagId}`, { method: "POST" });
+  const r = await apiFetch(`${BASE}/tags/conversation/${conversationId}/${tagId}`, { method: "POST" });
+  if (!r.ok) throw new Error("A operação falhou");
 }
 
 export async function removeTagFromConversation(conversationId: number, tagId: number): Promise<void> {
-  await apiFetch(`${BASE}/conversations/${conversationId}/tags/${tagId}`, { method: "DELETE" });
+  const r = await apiFetch(`${BASE}/tags/conversation/${conversationId}/${tagId}`, { method: "DELETE" });
+  if (!r.ok) throw new Error("A operação falhou");
 }
 
 export async function fetchConversationTags(conversationId: number): Promise<Tag[]> {
-  const r = await apiFetch(`${BASE}/conversations/${conversationId}/tags`);
+  const r = await apiFetch(`${BASE}/tags/conversation/${conversationId}`);
   if (!r.ok) return [];
   return r.json();
 }
@@ -401,13 +410,16 @@ export async function updateOrderReturn(id: number, return_status: string, retur
 // Campaigns (extra)
 // ---------------------------------------------------------------------------
 
-export async function sendCampaign(id: number, target_segment?: string): Promise<{ sent: number; total_contacts: number }> {
+export async function sendCampaign(id: number, target_segment?: string): Promise<{ sent: number; failed: number; skipped: number; total_contacts: number }> {
   const r = await apiFetch(`${BASE}/campaigns/${id}/send`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ target_segment: target_segment ?? null }),
   });
-  if (!r.ok) throw new Error("Erro ao enviar campanha");
+  if (!r.ok) {
+    const err = await r.json().catch(() => ({}));
+    throw new Error(err.detail ?? "Erro ao enviar campanha");
+  }
   return r.json();
 }
 
@@ -426,12 +438,22 @@ export async function exportWithAuth(url: string, filename: string): Promise<voi
   URL.revokeObjectURL(a.href);
 }
 
+export async function fetchMediaUrl(mediaPath: string): Promise<string> {
+  const r = await apiFetch(`${BASE}/media/${mediaPath}`);
+  if (!r.ok) throw new Error("Erro ao carregar ficheiro");
+  return URL.createObjectURL(await r.blob());
+}
+
 export async function exportInvoicePdf(orderId: number): Promise<void> {
   await exportWithAuth(`${BASE}/export/orders/${orderId}/invoice`, `fatura-${orderId}.pdf`);
 }
 
 export async function sendInvoiceWhatsApp(orderId: number): Promise<void> {
-  await apiFetch(`${BASE}/export/orders/${orderId}/send-invoice`, { method: "POST" });
+  const r = await apiFetch(`${BASE}/export/orders/${orderId}/send-invoice`, { method: "POST" });
+  if (!r.ok) {
+    const err = await r.json().catch(() => ({}));
+    throw new Error(err.detail ?? "Erro ao enviar fatura");
+  }
 }
 
 export async function exportCustomers(): Promise<void> {
@@ -446,6 +468,11 @@ export async function exportOrders(): Promise<void> {
 // WebSocket
 // ---------------------------------------------------------------------------
 
+// O browser não permite cabeçalhos num WebSocket, por isso o token vai como subprotocolo
+function wsProtocols(): string[] {
+  return ["bearer", getToken() ?? ""];
+}
+
 export type WsEvent =
   | (Message & { _ws: true })
   | { type: "typing"; value: boolean };
@@ -455,7 +482,7 @@ export function openWebSocket(
   onMessage: (msg: Message) => void,
   onTyping?: (typing: boolean) => void,
 ): WebSocket {
-  const ws = new WebSocket(`/ws/${conversationId}`);
+  const ws = new WebSocket(`/ws/${conversationId}`, wsProtocols());
   ws.onmessage = (e) => {
     try {
       const data = JSON.parse(e.data);
@@ -482,7 +509,7 @@ export type GlobalWsEvent = {
 };
 
 export function openGlobalWebSocket(onEvent: (evt: GlobalWsEvent) => void): WebSocket {
-  const ws = new WebSocket("/ws/global");
+  const ws = new WebSocket("/ws/global", wsProtocols());
   ws.onmessage = (e) => {
     try {
       const data = JSON.parse(e.data) as GlobalWsEvent;

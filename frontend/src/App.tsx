@@ -77,6 +77,8 @@ export default function App() {
             contact: { ...existing.contact, ...contact },
             controlled_by,
             last_message_preview: evt.last_message_preview ?? preview ?? null,
+            // mensagem do cliente abre a janela de 24h e reabre a conversa
+            ...(evt.direction === "inbound" ? { window_open: true, resolved_at: null } : {}),
           }
         : {
             id: conversation_id,

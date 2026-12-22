@@ -48,7 +48,10 @@ async def reset_db():
 
 @pytest_asyncio.fixture
 async def client():
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+    from app.services.auth import create_token
+
+    headers = {"Authorization": f"Bearer {create_token('teste')}"}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers=headers) as c:
         yield c
 
 
@@ -78,3 +81,14 @@ async def sample_conversation(db_session):
 
 def make_signature(body: bytes, secret: str = "test-secret") -> str:
     return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def no_real_whatsapp(monkeypatch):
+    """Nenhum teste pode chamar a API do WhatsApp."""
+    from app.services import whatsapp
+
+    async def fake_post(payload):
+        return {"messages": [{"id": "wamid.teste"}]}
+
+    monkeypatch.setattr(whatsapp, "_post_message", fake_post)

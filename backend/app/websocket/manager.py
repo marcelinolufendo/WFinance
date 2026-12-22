@@ -13,7 +13,7 @@ class ConnectionManager:
         self._global: list[WebSocket] = []  # listeners for global events
 
     async def connect(self, ws: WebSocket, conversation_id: int) -> None:
-        await ws.accept()
+        await ws.accept(subprotocol="bearer")
         self._connections.setdefault(conversation_id, []).append(ws)
 
     def disconnect(self, ws: WebSocket, conversation_id: int) -> None:
@@ -32,7 +32,7 @@ class ConnectionManager:
             self.disconnect(ws, conversation_id)
 
     async def connect_global(self, ws: WebSocket) -> None:
-        await ws.accept()
+        await ws.accept(subprotocol="bearer")
         self._global.append(ws)
 
     def disconnect_global(self, ws: WebSocket) -> None:

@@ -10,7 +10,7 @@ from typing import Optional
 from app.database import get_db
 from app.models.contact import Contact, ContactSegment
 from app.models.conversation import Conversation
-from app.models.orders import Order, OrderStatus
+from app.models.orders import Order, SALE_STATUSES
 
 router = APIRouter(tags=["customers"])
 
@@ -44,7 +44,7 @@ async def list_customers(db: AsyncSession = Depends(get_db)):
         order_count = await db.scalar(select(func.count()).where(Order.contact_id == c.id))
         total_spent = await db.scalar(
             select(func.sum(Order.total_amount))
-            .where(Order.contact_id == c.id, Order.status == OrderStatus.delivered)
+            .where(Order.contact_id == c.id, Order.status.in_(SALE_STATUSES))
         )
         result.append({
             "id": c.id,

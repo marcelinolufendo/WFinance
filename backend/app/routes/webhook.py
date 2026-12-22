@@ -11,6 +11,8 @@ from sqlalchemy import select
 from app.config import settings
 from app.database import AsyncSessionLocal
 from app.models import Contact, Conversation, Message, Direction, MessageType, MessageStatus
+from app.services.confirmation import confirms_delivery
+from app.services.events import push_message
 from app.services.media import download_media
 
 logger = logging.getLogger(__name__)
@@ -99,6 +101,7 @@ async def _handle_messages(
         # Actualiza janela de 24h
         from datetime import datetime
         conversation.last_client_message_at = datetime.utcnow()
+        conversation.resolved_at = None  # nova mensagem reabre a conversa
 
         msg_type = _resolve_type(msg.get("type", "text"))
         content = _extract_content(msg)
@@ -116,6 +119,7 @@ async def _handle_messages(
         conversation.last_message_preview = (content or "")[:120]
         await db.commit()
         await db.refresh(message)
+        await push_message(message)
         logger.info("Mensagem recebida: %s de %s", wa_id, phone)
 
         # Notifica clientes globais (lista de conversas em tempo real)
@@ -166,6 +170,7 @@ async def _handle_statuses(statuses: list[dict], db: AsyncSession) -> None:
         message = await db.scalar(select(Message).where(Message.wa_message_id == wa_id))
         if message and message.advance_status(new_status):
             await db.commit()
+            await push_message(message)
 
 
 # ---------------------------------------------------------------------------
@@ -311,21 +316,15 @@ async def _bot_auto_reply(conversation_id: int, contact_id: int) -> None:
                         session.add(d)
 
             await session.commit()
+            await push_message(out_msg)
 
     except Exception as exc:
         logger.error("Erro no bot auto-reply: %s", exc)
 
 
-_CONFIRM_KEYWORDS = {
-    "recebi", "confirmado", "confirmei", "sim", "ok", "entregue",
-    "chegou", "recebido", "tá bom", "ta bom", "perfeito", "obrigado",
-    "obrigada", "chegou sim", "recebi sim", "já recebi",
-}
-
 async def _check_delivery_confirmation(contact_id: int, text: str, conversation_id: int) -> None:
     """Se o cliente confirmar o recebimento, conclui a encomenda e envia a fatura."""
-    normalized = text.strip().lower()
-    if not any(kw in normalized for kw in _CONFIRM_KEYWORDS):
+    if not confirms_delivery(text):
         return
 
     try:
@@ -412,6 +411,7 @@ async def _download_and_store(
                 if transcription:
                     msg.content = transcription
                 await session.commit()
+                await push_message(msg)
                 logger.info("media_path actualizado: %s", relative_path)
 
         if transcription and bot_mode and conversation_id and contact_id:

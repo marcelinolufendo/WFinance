@@ -24,8 +24,8 @@ export default function ReportsPage() {
     return `${(m / 60).toFixed(1)} h`;
   };
 
-  const maxConvDay = Math.max(...data.conversations_per_day.map((d) => d.count), 1);
-  const maxRev = Math.max(...data.orders_per_day.map((d) => d.revenue), 1);
+  const maxConvDay = Math.max(...data.conversations_by_day.map((d) => d.conversations), 1);
+  const maxRev = Math.max(...data.orders_by_day.map((d) => d.revenue), 1);
 
   return (
     <div className="p-6 space-y-6 overflow-y-auto h-full">
@@ -34,8 +34,8 @@ export default function ReportsPage() {
       {/* KPIs */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <KpiCard label="Conversas" value={data.totals.conversations} />
-        <KpiCard label="Encomendas" value={data.totals.orders} />
-        <KpiCard label="Receita total" value={`${data.totals.revenue.toLocaleString("pt-AO")} Kz`} />
+        <KpiCard label="Encomendas entregues" value={data.totals.delivered_orders} />
+        <KpiCard label="Receita total" value={`${data.totals.total_revenue.toLocaleString("pt-AO")} Kz`} />
         <KpiCard label="Clientes" value={data.totals.customers} />
       </div>
 
@@ -43,11 +43,11 @@ export default function ReportsPage() {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="bg-white rounded-xl border p-4 shadow-sm">
           <p className="text-sm text-gray-500 mb-1">Tempo médio de resposta</p>
-          <p className="text-3xl font-bold text-indigo-600">{fmtMin(data.avg_response_time_minutes)}</p>
+          <p className="text-3xl font-bold text-indigo-600">{fmtMin(data.avg_response_minutes)}</p>
         </div>
         <div className="bg-white rounded-xl border p-4 shadow-sm">
           <p className="text-sm text-gray-500 mb-1">Taxa de conversão</p>
-          <p className="text-3xl font-bold text-green-600">{(data.conversion_rate * 100).toFixed(1)}%</p>
+          <p className="text-3xl font-bold text-green-600">{data.conversion_rate.toFixed(1)}%</p>
           <p className="text-xs text-gray-400">conversas que geraram encomenda</p>
         </div>
       </div>
@@ -56,12 +56,12 @@ export default function ReportsPage() {
       <div className="bg-white rounded-xl border p-4 shadow-sm">
         <h3 className="font-semibold text-gray-700 mb-3">Conversas por dia (últimos 30 dias)</h3>
         <div className="flex items-end gap-1 h-32 overflow-x-auto">
-          {data.conversations_per_day.map((d) => (
+          {data.conversations_by_day.map((d) => (
             <div key={d.date} className="flex flex-col items-center gap-1 min-w-[14px]">
               <div
                 className="w-full bg-indigo-500 rounded-t"
-                style={{ height: `${(d.count / maxConvDay) * 112}px` }}
-                title={`${d.date}: ${d.count}`}
+                style={{ height: `${(d.conversations / maxConvDay) * 112}px` }}
+                title={`${d.date}: ${d.conversations}`}
               />
               <span className="text-[8px] text-gray-400 rotate-45 origin-left">{d.date.slice(5)}</span>
             </div>
@@ -73,7 +73,7 @@ export default function ReportsPage() {
       <div className="bg-white rounded-xl border p-4 shadow-sm">
         <h3 className="font-semibold text-gray-700 mb-3">Receita por dia (últimos 30 dias)</h3>
         <div className="flex items-end gap-1 h-32 overflow-x-auto">
-          {data.orders_per_day.map((d) => (
+          {data.orders_by_day.map((d) => (
             <div key={d.date} className="flex flex-col items-center gap-1 min-w-[14px]">
               <div
                 className="w-full bg-green-500 rounded-t"

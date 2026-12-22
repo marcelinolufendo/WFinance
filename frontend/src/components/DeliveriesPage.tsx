@@ -15,13 +15,15 @@ const STATUS_COLORS: Record<string, string> = {
 type DeliveryForm = {
   order_id: number;
   address: string;
+  contact_name: string;
+  contact_phone: string;
   scheduled_at: string;
   driver_name: string;
   notes: string;
   status: string;
 };
 
-const EMPTY: DeliveryForm = { order_id: 0, address: "", scheduled_at: "", driver_name: "", notes: "", status: "pending" };
+const EMPTY: DeliveryForm = { order_id: 0, address: "", contact_name: "", contact_phone: "", scheduled_at: "", driver_name: "", notes: "", status: "pending" };
 
 export function DeliveriesPage() {
   const [deliveries, setDeliveries] = useState<Delivery[]>([]);
@@ -43,6 +45,8 @@ export function DeliveriesPage() {
     setForm({
       order_id: d.order_id,
       address: d.address ?? "",
+      contact_name: d.contact_name ?? "",
+      contact_phone: d.contact_phone ?? "",
       scheduled_at: d.scheduled_at ? d.scheduled_at.slice(0, 16) : "",
       driver_name: d.driver_name ?? "",
       notes: d.notes ?? "",
@@ -56,8 +60,8 @@ export function DeliveriesPage() {
     try {
       const payload = {
         address: form.address || null,
-        contact_name: (form as any).contact_name || null,
-        contact_phone: (form as any).contact_phone || null,
+        contact_name: form.contact_name || null,
+        contact_phone: form.contact_phone || null,
         scheduled_at: form.scheduled_at ? new Date(form.scheduled_at).toISOString() : null,
         driver_name: form.driver_name || null,
         notes: form.notes || null,
@@ -140,6 +144,14 @@ export function DeliveriesPage() {
               <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Morada de entrega</span>
                 <textarea className="input" rows={2} value={form.address} onChange={e => setForm({ ...form, address: e.target.value })} />
               </label>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Quem recebe</span>
+                  <input className="input" value={form.contact_name} onChange={e => setForm({ ...form, contact_name: e.target.value })} />
+                </label>
+                <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Telefone de contacto</span>
+                  <input className="input" value={form.contact_phone} onChange={e => setForm({ ...form, contact_phone: e.target.value })} />
+                </label>
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <label className="block"><span className="text-xs font-medium text-gray-600 mb-1 block">Data/hora</span>
                   <input type="datetime-local" className="input" value={form.scheduled_at} onChange={e => setForm({ ...form, scheduled_at: e.target.value })} />

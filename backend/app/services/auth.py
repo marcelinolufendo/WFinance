@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta
-from jose import jwt, JWTError
+import jwt
 from passlib.context import CryptContext
 from app.config import settings
 
@@ -25,5 +25,5 @@ def decode_token(token: str) -> str | None:
     try:
         data = jwt.decode(token, settings.secret_key, algorithms=[ALGORITHM])
         return data.get("sub")
-    except JWTError:
+    except jwt.InvalidTokenError:
         return None

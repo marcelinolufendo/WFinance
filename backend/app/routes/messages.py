@@ -11,6 +11,7 @@ from app.database import get_db
 from app.models import Conversation, Message, Direction, MessageType, MessageStatus, ControlledBy
 from app.models.contact import Contact
 from app.services import whatsapp
+from app.services.events import message_dict, push_message
 
 router = APIRouter(prefix="/conversations", tags=["messages"])
 
@@ -99,6 +100,7 @@ async def send_message(
     await db.refresh(message)
 
     from app.websocket.manager import manager
+    await push_message(message)
     await manager.broadcast_global({
         "type": "new_message",
         "conversation_id": conv.id,
@@ -152,16 +154,4 @@ async def list_messages(
         .order_by(Message.created_at)
     )
     messages = rows.all()
-    return [
-        {
-            "id": m.id,
-            "wa_message_id": m.wa_message_id,
-            "direction": m.direction.value,
-            "type": m.type.value,
-            "content": m.content,
-            "media_path": m.media_path,
-            "status": m.status.value,
-            "created_at": m.created_at.isoformat(),
-        }
-        for m in messages
-    ]
+    return [message_dict(m) for m in messages]
