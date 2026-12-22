@@ -16,3 +16,6 @@ frontend/dist/
 .vscode/
 .idea/
 *.DS_Store
+
+# Segredos do servidor com a Evolution
+.env.evolution

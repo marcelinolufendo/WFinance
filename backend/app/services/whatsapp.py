@@ -4,6 +4,7 @@ from typing import Any
 import httpx
 
 from app.config import settings
+from app.services import evolution
 
 logger = logging.getLogger(__name__)
 
@@ -12,6 +13,8 @@ _TIMEOUT = httpx.Timeout(10.0)
 
 
 async def send_text(to: str, body: str) -> dict[str, Any]:
+    if settings.whatsapp_provider == "evolution":
+        return await evolution.send_text(to, body)
     return await _post_message({
         "messaging_product": "whatsapp",
         "to": to,
@@ -45,6 +48,9 @@ async def send_media(to: str, media_type: str, media_id: str, caption: str = "")
 
 
 async def _post_message(payload: dict[str, Any]) -> dict[str, Any]:
+    # modelos e ficheiros por media_id só existem na API oficial
+    if settings.whatsapp_provider != "cloud":
+        raise RuntimeError("Este envio só existe na API oficial do WhatsApp")
     url = f"{_BASE_URL}/{settings.whatsapp_phone_number_id}/messages"
     headers = {
         "Authorization": f"Bearer {settings.whatsapp_token}",

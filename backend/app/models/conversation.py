@@ -2,6 +2,7 @@ from datetime import datetime
 from enum import Enum as PyEnum
 from sqlalchemy import String, DateTime, ForeignKey, Enum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from app.config import settings
 from app.database import Base
 
 
@@ -33,6 +34,9 @@ class Conversation(Base):
 
     @property
     def window_open(self) -> bool:
+        # a janela de 24h é uma regra da API oficial
+        if settings.whatsapp_provider == "evolution":
+            return True
         if not self.last_client_message_at:
             return False
         delta = datetime.utcnow() - self.last_client_message_at

@@ -9,6 +9,7 @@ import aiofiles
 import httpx
 
 from app.config import settings
+from app.services import evolution
 
 logger = logging.getLogger(__name__)
 
@@ -32,13 +33,40 @@ _MIME_EXT: dict[str, str] = {
 
 async def download_media(media_id: str, mime_type: str) -> str:
     """
-    Faz o download de um media em dois passos:
-      1. GET /{media_id} → obtém a URL temporária
-      2. GET na URL → faz download do binário
+    Faz o download de um media e guarda-o.
 
+    Na API oficial media_id é o ID do media; na Evolution é o ID da mensagem.
     Devolve o caminho relativo do ficheiro guardado (ex: "audio/abc123.ogg").
     Se o MIME for OGG, converte para MP3 e devolve o caminho do MP3.
     """
+    if settings.whatsapp_provider == "evolution":
+        content = await evolution.fetch_media(media_id)
+    else:
+        content = await _fetch_cloud_media(media_id)
+
+    ext = _MIME_EXT.get(mime_type.split(";")[0].strip(), mimetypes.guess_extension(mime_type) or ".bin")
+    subdir = _subdir(mime_type)
+    dest_dir = STORAGE_PATH / subdir
+    dest_dir.mkdir(parents=True, exist_ok=True)
+
+    filename = f"{uuid.uuid4().hex}{ext}"
+    file_path = dest_dir / filename
+
+    async with aiofiles.open(file_path, "wb") as f:
+        await f.write(content)
+
+    logger.info("Media guardado: %s", file_path)
+
+    # Converte áudio OGG/Opus para MP3 (compatibilidade com browsers)
+    if mime_type.startswith("audio/ogg") or ext == ".ogg":
+        mp3_path = await _convert_to_mp3(file_path)
+        return f"{subdir}/{mp3_path.name}"
+
+    return f"{subdir}/{filename}"
+
+
+async def _fetch_cloud_media(media_id: str) -> bytes:
+    """API oficial: GET /{media_id} dá uma URL temporária, da qual se descarrega o ficheiro."""
     headers = {"Authorization": f"Bearer {settings.whatsapp_token}"}
 
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
@@ -53,25 +81,7 @@ async def download_media(media_id: str, mime_type: str) -> str:
         response = await client.get(url, headers=headers)
         response.raise_for_status()
 
-    ext = _MIME_EXT.get(mime_type.split(";")[0].strip(), mimetypes.guess_extension(mime_type) or ".bin")
-    subdir = _subdir(mime_type)
-    dest_dir = STORAGE_PATH / subdir
-    dest_dir.mkdir(parents=True, exist_ok=True)
-
-    filename = f"{uuid.uuid4().hex}{ext}"
-    file_path = dest_dir / filename
-
-    async with aiofiles.open(file_path, "wb") as f:
-        await f.write(response.content)
-
-    logger.info("Media guardado: %s", file_path)
-
-    # Converte áudio OGG/Opus para MP3 (compatibilidade com browsers)
-    if mime_type.startswith("audio/ogg") or ext == ".ogg":
-        mp3_path = await _convert_to_mp3(file_path)
-        return f"{subdir}/{mp3_path.name}"
-
-    return f"{subdir}/{filename}"
+    return response.content
 
 
 async def _convert_to_mp3(ogg_path: Path) -> Path:

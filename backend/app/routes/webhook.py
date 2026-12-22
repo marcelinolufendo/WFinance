@@ -13,6 +13,7 @@ from app.database import AsyncSessionLocal
 from app.models import Contact, Conversation, Message, Direction, MessageType, MessageStatus
 from app.services.confirmation import confirms_delivery
 from app.services.events import push_message
+from app.services.evolution_events import to_cloud_payload
 from app.services.media import download_media
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,7 @@ async def verify_webhook(
     hub_verify_token: str = Query(alias="hub.verify_token"),
     hub_challenge: str = Query(alias="hub.challenge"),
 ):
+    _require_provider("cloud")
     if hub_mode != "subscribe" or hub_verify_token != settings.whatsapp_verify_token:
         raise HTTPException(status_code=403, detail="Verification failed")
     from fastapi.responses import PlainTextResponse
@@ -60,11 +62,34 @@ async def receive_webhook(
     request: Request,
     background_tasks: BackgroundTasks,
 ):
+    _require_provider("cloud")
     body = await request.body()
     _verify_signature(body, request.headers.get("X-Hub-Signature-256"))
 
     payload: dict[str, Any] = await request.json()
     background_tasks.add_task(_process_payload, payload)
+    return {"status": "ok"}
+
+
+# ---------------------------------------------------------------------------
+# POST /webhook/evolution — eventos da Evolution API
+# ---------------------------------------------------------------------------
+
+def _require_provider(provider: str) -> None:
+    # só o webhook do fornecedor escolhido aceita pedidos
+    if settings.whatsapp_provider != provider:
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+@router.post("/evolution")
+async def receive_evolution_webhook(request: Request, background_tasks: BackgroundTasks):
+    _require_provider("evolution")
+    expected = f"Bearer {settings.evolution_webhook_token}".encode()
+    if not hmac.compare_digest(request.headers.get("Authorization", "").encode(), expected):
+        raise HTTPException(status_code=403, detail="Invalid token")
+
+    payload: dict[str, Any] = await request.json()
+    background_tasks.add_task(_process_payload, to_cloud_payload(payload))
     return {"status": "ok"}
 
 
@@ -217,6 +242,8 @@ def _extract_content(msg: dict) -> str | None:
         return msg.get("image", {}).get("id")
     if t == "document":
         return msg.get("document", {}).get("id")
+    if t == "video":
+        return msg.get("video", {}).get("id")
     return None
 
 

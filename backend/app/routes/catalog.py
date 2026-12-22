@@ -6,6 +6,7 @@ import logging
 from datetime import datetime
 from typing import Optional
 
+from app.config import settings
 from app.database import get_db
 from app.models.catalog import Product, Service, Campaign, ProductStatus, CampaignStatus
 
@@ -200,6 +201,10 @@ async def send_campaign(campaign_id: int, body: CampaignSendIn, db: AsyncSession
         raise HTTPException(404, "Campanha não encontrada")
     if not c.template_name and not c.message_template:
         raise HTTPException(400, "Campanha sem template nem mensagem")
+    # os modelos são da Meta; na Evolution envia-se o texto, e só a quem escreveu nas últimas 24h
+    template = c.template_name if settings.whatsapp_provider == "cloud" else None
+    if not template and not c.message_template:
+        raise HTTPException(400, "Os modelos só existem na API oficial: escreva uma mensagem")
 
     q = select(Contact).where(Contact.phone.isnot(None))
     segment = body.target_segment or c.target_segment
@@ -212,7 +217,7 @@ async def send_campaign(campaign_id: int, body: CampaignSendIn, db: AsyncSession
 
     # Texto livre só é aceite pela Meta dentro da janela de 24h; fora dela é preciso um template
     targets = contacts
-    if not c.template_name:
+    if not template:
         open_ids = set((await db.scalars(
             select(Conversation.contact_id)
             .where(Conversation.last_client_message_at > datetime.utcnow() - timedelta(hours=24))
@@ -224,8 +229,8 @@ async def send_campaign(campaign_id: int, body: CampaignSendIn, db: AsyncSession
     async def deliver(contact) -> bool:
         async with limit:
             try:
-                if c.template_name:
-                    await send_template(contact.phone, c.template_name, c.template_language or "pt_BR")
+                if template:
+                    await send_template(contact.phone, template, c.template_language or "pt_BR")
                 else:
                     await send_text(contact.phone, c.message_template.replace("{nome}", contact.name or "Cliente"))
                 return True
