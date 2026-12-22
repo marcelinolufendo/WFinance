@@ -59,16 +59,17 @@ app.add_middleware(
 )
 
 # ---------------------------------------------------------------------------
-# Auth middleware — protege todas as rotas excepto /webhook, /health, /auth, /ws
+# Auth middleware — protege todas as rotas HTTP excepto as públicas abaixo
+# (os WebSockets fazem a sua própria verificação em routes/ws.py)
 # ---------------------------------------------------------------------------
 
-_PUBLIC_PREFIXES = ("/webhook", "/health", "/auth", "/ws")
+_PUBLIC_PATHS = {"/webhook", "/health", "/auth/login", "/auth/change-password"}
 
 
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
     path = request.url.path
-    if any(path.startswith(p) for p in _PUBLIC_PREFIXES):
+    if path.rstrip("/") in _PUBLIC_PATHS:
         return await call_next(request)
 
     token = None

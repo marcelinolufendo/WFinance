@@ -3,6 +3,7 @@ Seeders iniciais — executa uma vez no arranque se as tabelas estiverem vazias.
 Popula knowledge_base, bot_config e admin user com dados de exemplo.
 """
 import logging
+import secrets
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -65,10 +66,17 @@ async def run_seeds(db: AsyncSession) -> None:
             logger.info("BotConfig inicial criado.")
 
         # Seed admin user — upsert para garantir que a password reflecte ADMIN_PASSWORD
-        from app.config import settings
-        from app.services.auth import hash_password
+        from app.config import settings, INSECURE_PASSWORDS
+        from app.services.auth import hash_password, verify_password
         existing_admin = await db.scalar(select(User).where(User.username == settings.admin_username))
-        if existing_admin is None:
+        if settings.admin_password in INSECURE_PASSWORDS:
+            # Sem password segura não se cria o admin, e a antiga "admin123" deixa de valer
+            if existing_admin is None:
+                logger.error("ADMIN_PASSWORD não definida: o utilizador admin não foi criado.")
+            elif verify_password("admin123", existing_admin.hashed_password):
+                existing_admin.hashed_password = hash_password(secrets.token_urlsafe(32))
+                logger.error("O admin usava a password por omissão e foi bloqueado. Define ADMIN_PASSWORD.")
+        elif existing_admin is None:
             db.add(User(
                 username=settings.admin_username,
                 hashed_password=hash_password(settings.admin_password),

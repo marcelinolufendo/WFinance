@@ -1,3 +1,6 @@
+import { useEffect, useState } from "react";
+import { fetchMediaUrl } from "../api";
+
 interface Props {
   type: "audio" | "image" | "video" | "document";
   mediaPath: string | null;
@@ -5,7 +8,31 @@ interface Props {
 }
 
 export function MediaMessage({ type, mediaPath, content }: Props) {
-  const src = mediaPath ? `/api/media/${mediaPath}` : null;
+  const [src, setSrc] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!mediaPath) return;
+    let url: string | null = null;
+    let cancelled = false;
+    setFailed(false);
+    fetchMediaUrl(mediaPath)
+      .then((u) => {
+        if (cancelled) return URL.revokeObjectURL(u);
+        url = u;
+        setSrc(u);
+      })
+      .catch(() => setFailed(true));
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+      setSrc(null);
+    };
+  }, [mediaPath]);
+
+  if (failed) {
+    return <span className="italic opacity-60">Não foi possível carregar o ficheiro</span>;
+  }
 
   if (!src) {
     return <span className="italic opacity-60">A transferir {type}…</span>;

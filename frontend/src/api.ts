@@ -426,6 +426,12 @@ export async function exportWithAuth(url: string, filename: string): Promise<voi
   URL.revokeObjectURL(a.href);
 }
 
+export async function fetchMediaUrl(mediaPath: string): Promise<string> {
+  const r = await apiFetch(`${BASE}/media/${mediaPath}`);
+  if (!r.ok) throw new Error("Erro ao carregar ficheiro");
+  return URL.createObjectURL(await r.blob());
+}
+
 export async function exportInvoicePdf(orderId: number): Promise<void> {
   await exportWithAuth(`${BASE}/export/orders/${orderId}/invoice`, `fatura-${orderId}.pdf`);
 }
@@ -446,6 +452,11 @@ export async function exportOrders(): Promise<void> {
 // WebSocket
 // ---------------------------------------------------------------------------
 
+// O browser não permite cabeçalhos num WebSocket, por isso o token vai como subprotocolo
+function wsProtocols(): string[] {
+  return ["bearer", getToken() ?? ""];
+}
+
 export type WsEvent =
   | (Message & { _ws: true })
   | { type: "typing"; value: boolean };
@@ -455,7 +466,7 @@ export function openWebSocket(
   onMessage: (msg: Message) => void,
   onTyping?: (typing: boolean) => void,
 ): WebSocket {
-  const ws = new WebSocket(`/ws/${conversationId}`);
+  const ws = new WebSocket(`/ws/${conversationId}`, wsProtocols());
   ws.onmessage = (e) => {
     try {
       const data = JSON.parse(e.data);
@@ -482,7 +493,7 @@ export type GlobalWsEvent = {
 };
 
 export function openGlobalWebSocket(onEvent: (evt: GlobalWsEvent) => void): WebSocket {
-  const ws = new WebSocket("/ws/global");
+  const ws = new WebSocket("/ws/global", wsProtocols());
   ws.onmessage = (e) => {
     try {
       const data = JSON.parse(e.data) as GlobalWsEvent;
