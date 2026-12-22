@@ -49,8 +49,10 @@ export function DeliveryForm({ order, delivery, orders, onClose, onSaved }: {
     const o = orders?.find((x) => x.id === id);
     setChosen(o);
     if (!o?.contact) return;
+    setForm((f) => ({ ...f, address: "", contact_name: o.contact!.name ?? "", contact_phone: o.contact!.phone }));
     const customer = (await fetchCustomers().catch(() => [])).find((c) => c.id === o.contact!.id);
-    setForm((f) => ({ ...f, contact_name: o.contact!.name ?? "", contact_phone: o.contact!.phone, address: customer?.address ?? f.address }));
+    // a morada do cliente chega depois: não substitui o que entretanto foi escrito
+    setForm((f) => ({ ...f, address: f.address || (customer?.address ?? "") }));
   }
 
   async function save(e: React.FormEvent) {
